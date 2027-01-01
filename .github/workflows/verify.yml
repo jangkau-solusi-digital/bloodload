@@ -1,0 +1,68 @@
+name: Verify
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+          - platform: macos-arm64
+            runner: macos-15
+    env:
+      BLOOD_CPU: generic
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Put GNU tools on PATH
+        if: runner.os == 'macOS'
+        run: |
+          brew install coreutils gnu-tar
+          printf '%s\n' "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+      - name: Install the toolchain
+        run: bash scripts/install-toolchain.sh
+      - name: Check, lint, and test
+        run: |
+          blood pkg fetch
+          blood --frozen check
+          blood --frozen lint
+          blood --frozen test
+      - name: Build release binaries
+        run: |
+          mkdir -p dist
+          blood --frozen build --release bloodload.main -o dist/bloodload
+          blood --frozen build --release bloodload_fixture.main -o dist/bloodload-fixture
+      - name: Verify the CLI and transports
+        run: |
+          bash tests/tls.sh &
+          tls_pid=$!
+          bash tests/cli.sh
+          wait "$tls_pid"
+          bash tests/ramp.sh
+      - name: Package and install the archive
+        run: |
+          bash scripts/package-release.sh
+          bash tests/install.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # act's artifact server cannot read uploads from this version.
+        if: ${{ !env.ACT }}
+        with:
+          name: bloodload-${{ matrix.platform }}
+          path: |
+            dist/bloodload-*-${{ matrix.platform }}.tar.gz
+            dist/bloodload-*-${{ matrix.platform }}.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 7
