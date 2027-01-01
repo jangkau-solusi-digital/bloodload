@@ -4,7 +4,12 @@
 
 **HTTP load testing for your terminal and your CI.**
 
-[Quick start](#quick-start) | [Install](#install) | [Benchmarks](#benchmarks) | [Documentation](docs/README.md) | [Roadmap](ROADMAP.md)
+[![CI](https://img.shields.io/github/actions/workflow/status/jangkau-solusi-digital/bloodload/ci.yml?branch=main&label=CI&logo=githubactions)](https://github.com/jangkau-solusi-digital/bloodload/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/jangkau-solusi-digital/bloodload?logo=github)](https://github.com/jangkau-solusi-digital/bloodload/releases/latest)
+[![Written in Blood](https://img.shields.io/badge/Blood-0.0.28-b52237)](https://blood-lang.org/)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+[Quick start](#quick-start) | [Install](#install) | [Benchmarks](#benchmarks) | [Documentation](docs/README.md)
 
 </div>
 
@@ -15,6 +20,12 @@ when a change makes your API slower.
 
 It is written in [Blood](https://blood-lang.org/). Version 0.1 is the first release, so expect some
 rough edges, and check the [changelog](CHANGELOG.md) before you upgrade.
+
+## Intro
+
+https://github.com/user-attachments/assets/b96f20fa-44af-4288-b871-8be40ba2b079
+
+[Download the 56-second intro](web/assets/intro.mp4).
 
 ## Quick start
 
@@ -52,7 +63,7 @@ Responses
   Transport  0
 ```
 
-[Watch the intro film](web/assets/intro.mp4), or point Bloodload at your own service. Test only systems you own or have permission to test.
+Test only systems you own or have permission to test.
 
 ## What you can do
 
@@ -122,7 +133,7 @@ bash install-bloodload.sh
 | Linux x86-64 | Supported |
 | Linux arm64 | Experimental |
 | macOS on Apple silicon | Experimental |
-| Windows | [Planned](ROADMAP.md) |
+| Windows | Unavailable |
 
 HTTPS, HTTP/2, and proxies need libcurl 7.80 or later. Recent macOS versions include it. On Debian and Ubuntu,
 installing `curl` provides it. Plain HTTP needs nothing else.

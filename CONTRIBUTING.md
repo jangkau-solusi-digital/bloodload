@@ -65,6 +65,7 @@ To try a change by hand, start the test server and send it some traffic.
 
 ## Open a pull request
 
+- Use a Conventional Commit title for the pull request, such as `fix(cli): report timeouts`.
 - Put Blood tests next to the code they cover. A change to scheduling, timing, or budgets needs a
   test that fails without it.
 - Update `docs/` and the `Unreleased` section of the [changelog](CHANGELOG.md) when users will
