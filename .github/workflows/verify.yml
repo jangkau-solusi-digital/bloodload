@@ -42,13 +42,15 @@ jobs:
             aarch64-linux-gnu) loader=ld-linux-aarch64.so.1 ;;
             *) exit 1 ;;
           esac
-          sudo mkdir -p /lib64
-          for library in libm.so.6 libmvec.so.1 libc.so.6 libc_nonshared.a "$loader"; do
-            if [[ ! -e "/lib64/$library" ]]; then
-              system_library=$(realpath "$(cc -print-file-name="$library")")
-              test -f "$system_library"
-              sudo ln -s "$system_library" "/lib64/$library"
-            fi
+          for directory in /usr/lib64 /lib64; do
+            sudo mkdir -p "$directory"
+            for library in libm.so.6 libmvec.so.1 libc.so.6 libc_nonshared.a "$loader"; do
+              if [[ ! -e "$directory/$library" ]]; then
+                system_library=$(realpath "$(cc -print-file-name="$library")")
+                test -f "$system_library"
+                sudo ln -s "$system_library" "$directory/$library"
+              fi
+            done
           done
       - name: Check, lint, and test
         run: |
