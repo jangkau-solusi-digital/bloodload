@@ -104,7 +104,8 @@ verify_attack() {
 }
 
 verify_terminal() {
-  if ! script --version 2> /dev/null | grep -q util-linux; then
+  local script_version
+  if ! script_version=$(script --version 2> /dev/null) || [[ "$script_version" != *util-linux* ]]; then
     printf 'Skipping terminal checks: they need util-linux script.\n'
     return
   fi
