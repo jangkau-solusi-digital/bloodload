@@ -1,0 +1,28 @@
+namespace bloodload_fixture
+
+test "every block has one 503 and one delayed response" {
+    for seed in 0..20 {
+        for block in 0..10 {
+            let unavailable: u64 = 0
+            let delayed: u64 = 0
+            for slot in 0..10 {
+                match fault_for(seed, block * 10 + slot) {
+                    .Unavailable => { unavailable += 1 }
+                    .Delay => { delayed += 1 }
+                    .Ok => {}
+                }
+            }
+            std.test.assert_eq("503s", unavailable, 1u64)
+            std.test.assert_eq("delays", delayed, 1u64)
+        }
+    }
+}
+
+test "only the delayed slot advances virtual time" {
+    provide { std.sys.Clock.Test } {
+        assert seeded_response(42, 2).status == 503
+        assert std.sys.Clock.Test.reading() == 0
+        assert seeded_response(42, 7).status == 200
+        assert std.sys.Clock.Test.reading() == 5_000_000
+    }
+}

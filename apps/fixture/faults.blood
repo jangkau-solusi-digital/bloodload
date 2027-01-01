@@ -1,0 +1,18 @@
+namespace bloodload_fixture
+
+@derive(Copy)
+pub enum Fault {
+    Ok,
+    Unavailable,
+    Delay,
+}
+
+priv fn fault_for(seed: u64, ordinal: u64) -> Fault {
+    let block = ordinal / 10
+    let slot = ordinal % 10
+    let unavailable = (seed % 10 + block % 10) % 10
+    let delay = (unavailable + (seed / 10 % 9 + block % 9) % 9 + 1) % 10
+    if slot == unavailable { return .Unavailable }
+    if slot == delay { return .Delay }
+    .Ok
+}

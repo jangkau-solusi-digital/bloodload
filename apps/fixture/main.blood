@@ -1,0 +1,106 @@
+namespace bloodload_fixture
+
+priv layer Fixture: http.App needs { std.sys.Clock } {
+    fn routes(mut router: http.RouterBuilder) fails { http.RouteConflict } {
+        router.add(.Get, "/healthz", 1)?
+        router.add(.Post, "/healthz", 3)?
+        router.add(.Get, "/fault", 2)?
+        router.add(.Post, "/login", 4)?
+        router.add(.Get, "/account", 5)?
+        router.add(.Get, "/session", 6)?
+        router.add(.Post, "/inspect", 7)?
+        router.add(.Get, "/slow", 8)?
+    }
+
+    fn handle(mut request: http.Request) -> http.Response {
+        if http.unmatched_response(request) is .Some(response) { return response }
+        if request.route_id == 2 { return fault_response(request) }
+        if request.route_id == 7 { return inspect_request(request) }
+        if request.route_id == 8 { std.sys.Clock.sleep(std.time.millis(50)) }
+        if request.route_id == 4 {
+            if request.body_bytes() != std.bytes.of_str("demo-login") {
+                return http.Response.text(401, "invalid demo credential\n")
+            }
+            let reply = http.Response.text(200, "ok\n")
+            reply.headers = "Set-Cookie: session=bloodload-demo; Path=/; HttpOnly\r\nX-Session-Token: bloodload-demo\r\n"
+            return reply
+        }
+        if request.route_id == 5 || request.route_id == 6 {
+            let cookie = request.header("Cookie") ?? ""
+            let token = request.header("Authorization") ?? ""
+            if token != "bloodload-demo" || cookie != "session=bloodload-demo" {
+                return http.Response.text(401, "setup required\n")
+            }
+        }
+        http.Response.text(200, "ok\n")
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, Fixture } {
+        let args = std.os.args()
+        let port = if args.len() == 0 {
+            0u16
+        } else {
+            if args.len() != 2 || args[0] != "--port" {
+                std.sys.Stdio.eprintln("usage: bloodload-fixture [--port PORT]")
+                return
+            }
+            let value = std.num.parse_u64(args[1]) catch {
+                std.Malformed { .. } | std.Overflow {} => 65_536u64,
+            }
+            if value > 65_535 {
+                std.sys.Stdio.eprintln("port must be between 0 and 65535")
+                return
+            }
+            value.to_u16()
+        }
+        let listener = http.listen(port) catch {
+            err => {
+                std.sys.Stdio.eprintln("could not listen on port $port; another program may be using it")
+                fail err
+            },
+        }
+        defer std.sys.Net.close_quiet(move listener)
+        let bound_port = std.sys.Net.local_port(listener)?
+        std.sys.Stdio.write_out("http://127.0.0.1:$bound_port\n")?
+        let signals = std.sys.Signals.open([.Int, .Term])?
+        defer signals.close() ?? ()
+        http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => .Continue })?
+    }
+}
+
+priv fn fault_response(request: http.Request) -> http.Response needs { std.sys.Clock } {
+    let ordinal = request.header("X-Bloodload-Ordinal") ?? return http.Response.text(200, "ok\n")
+    let seed_text = request.header("X-Bloodload-Seed") ?? "42"
+    let seed = std.num.parse_u64(seed_text) catch {
+        std.Malformed { .. } | std.Overflow {} => return http.Response.text(400, "invalid seed\n")
+    }
+    let index = std.num.parse_u64(ordinal) catch {
+        std.Malformed { .. } | std.Overflow {} => return http.Response.text(400, "invalid ordinal\n")
+    }
+    seeded_response(seed, index)
+}
+
+priv fn seeded_response(seed: u64, index: u64) -> http.Response needs { std.sys.Clock } {
+    match fault_for(seed, index) {
+        .Unavailable => http.Response.text(503, "unavailable\n"),
+        .Delay => {
+            std.sys.Clock.sleep(std.time.millis(5))
+            http.Response.text(200, "ok\n")
+        },
+        .Ok => http.Response.text(200, "ok\n"),
+    }
+}
+
+priv fn inspect_request(request: http.Request) -> http.Response {
+    if (request.header("Authorization") ?? "") != "Basic YWxpY2U6ZGVtbw==" ||
+        (request.header("X-Demo") ?? "") != "one" ||
+        (request.header("X-Verify") ?? "") != "two" ||
+        (request.header("Accept") ?? "") != "text/plain" ||
+        (request.header("Content-Type") ?? "") != "application/octet-stream" ||
+        request.body_bytes() != std.bytes.of_str("demo\n") {
+        return http.Response.text(400, "unexpected request\n")
+    }
+    http.Response.text(200, "ok\n")
+}
