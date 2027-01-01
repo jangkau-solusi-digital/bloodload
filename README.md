@@ -52,7 +52,7 @@ Responses
   Transport  0
 ```
 
-[Watch the one-minute intro film](web/assets/intro.mp4), or point Bloodload at your own service. Test only systems you own or have permission to test.
+[Watch the intro film](web/assets/intro.mp4), or point Bloodload at your own service. Test only systems you own or have permission to test.
 
 ## What you can do
 
