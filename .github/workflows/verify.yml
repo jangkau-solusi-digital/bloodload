@@ -34,9 +34,22 @@ jobs:
           printf '%s\n' "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
       - name: Install the toolchain
         run: bash scripts/install-toolchain.sh
-      - name: Use Clang's linker driver on Linux
+      - name: Provide the glibc paths used by Blood 0.0.28
         if: runner.os == 'Linux'
-        run: printf 'BLOOD_DIRECT_LD=0\n' >> "$GITHUB_ENV"
+        run: |
+          case "$(cc -print-multiarch)" in
+            x86_64-linux-gnu) loader=ld-linux-x86-64.so.2 ;;
+            aarch64-linux-gnu) loader=ld-linux-aarch64.so.1 ;;
+            *) exit 1 ;;
+          esac
+          sudo mkdir -p /lib64
+          for library in libm.so.6 libmvec.so.1 libc.so.6 libc_nonshared.a "$loader"; do
+            if [[ ! -e "/lib64/$library" ]]; then
+              system_library=$(realpath "$(cc -print-file-name="$library")")
+              test -f "$system_library"
+              sudo ln -s "$system_library" "/lib64/$library"
+            fi
+          done
       - name: Check, lint, and test
         run: |
           blood pkg fetch

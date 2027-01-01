@@ -80,10 +80,13 @@ verify_attack() {
   jq -e '.attempts == 8 and .successes == 8 and .passed and .p95_limit_ns == null' "$scratch/attack.json"
   test ! -s "$scratch/attack.err"
 
-  ./dist/bloodload attack -c 1 -q 20 -z 300ms --progress plain --report json \
+  ./dist/bloodload attack -c 1 -q 20 -z 1500ms --progress plain --report json \
     "$address/healthz" > "$scratch/timed.json" 2> "$scratch/timed.err"
-  jq -e '.attempts >= 1 and .attempts <= 7 and .elapsed_ns >= 300000000 and .errors == 0' "$scratch/timed.json"
-  grep -Eq 'bloodload \| | done \|' "$scratch/timed.err"
+  jq -e '.attempts >= 1 and .attempts <= 31 and .elapsed_ns >= 1500000000 and .errors == 0' "$scratch/timed.json"
+  if ! grep -Fq ' done |' "$scratch/timed.err"; then
+    cat "$scratch/timed.err" >&2
+    return 1
+  fi
   if LC_ALL=C grep -q $'\x1b' "$scratch/timed.err"; then
     return 1
   fi
