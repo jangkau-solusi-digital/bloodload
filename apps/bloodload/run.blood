@@ -1,0 +1,314 @@
+namespace bloodload
+
+priv struct ResolvedTarget {
+    request: http.ClientRequest
+    addresses: Vec<str>
+}
+
+priv linear struct WorkerConnection {
+    native: http.ClientReactorCore
+    curl: bloodload_curl.Client
+}
+
+priv fn open_worker_connection(scenario: Scenario) -> WorkerConnection
+    needs { bloodload_curl.CurlSys, std.sys.Poll } fails { std.sys.IoError, bloodload_curl.Unavailable } {
+    let curl = if scenario.curl.is_some() { bloodload_curl.Client.open()? } else { bloodload_curl.Client.unopened() }
+    errdefer curl.shutdown()
+    WorkerConnection { native: bloodload_http.open_connection(scenario.keep_alive)?, curl }
+}
+
+priv fn close_worker_connection(move connection: WorkerConnection)
+    needs { bloodload_curl.CurlSys, std.sys.Net, std.sys.Poll, tls.Tls } {
+    let WorkerConnection { native, curl } = move connection
+    native.shutdown()
+    curl.shutdown()
+}
+
+@derive(Copy)
+priv struct Attempt {
+    status: u16 = 0
+    timed_out: bool = false
+    latency_ns: u64 = 0
+    /// Caps at 4 GiB so a sample stays 16 bytes.
+    bytes_in: u32 = 0
+    stage: u8 = 0
+}
+
+@derive(std.Show)
+priv struct RunError {
+    message: str
+}
+
+priv fn execute(move scenario: Scenario, progress: RunProgress, track: bool, stream: bool) -> Report
+    needs { bloodload_curl.CurlSys, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.Stdio, std.tasks.Tasks, tls.Tls }
+    fails { RunError } {
+    if scenario.curl.is_some() {
+        bloodload_curl.initialize() catch {
+            bloodload_curl.Unavailable { message } => fail RunError { message },
+        }
+    }
+    let addresses = if scenario.curl.is_some() { [] } else { resolve_addresses(scenario.host)? }
+    if !scenario.setup.is_empty() {
+        progress.phase.store(1, .Release)
+        scenario.request = run_setup(scenario, addresses, progress.cancel)?
+    }
+    let targets: Vec<ResolvedTarget> = [
+        ResolvedTarget { request: scenario.request.clone(), addresses },
+    ]
+    for target in scenario.extra_targets {
+        targets.push(ResolvedTarget {
+            request: target.request.clone(),
+            addresses: if scenario.curl.is_some() { [] } else { resolve_addresses(target.host)? },
+        })
+    }
+    progress.phase.store(2, .Release)
+    let ramps_workers = !scenario.worker_stages.is_empty()
+    let scheduled = open_loop(scenario)
+    let workers = if ramps_workers { stages_peak(scenario.worker_stages) } else {
+        std.num.min(scenario.concurrency, std.num.max(scenario.warmup, scenario.requests))
+    }
+    if std.num.max(workers, scenario.max_workers) > std.tasks.Tasks.carrier_limit() {
+        fail RunError { message: "concurrency exceeds the available worker threads" }
+    }
+    let attempts = if scheduled && (scenario.max_workers > workers || progress.metrics_enabled) {
+        run_adaptive(scenario, targets, workers, progress, stream)?
+    } else {
+        run_fixed(scenario, targets, workers, progress, track, stream)?
+    }
+    let start_ns = progress.start_ns.load(.Acquire)
+    if (scheduled || ramps_workers) && scenario.duration_ns > 0 {
+        let _ = pause_until(progress, start_ns + scenario.duration_ns)
+    }
+    let elapsed_ns = std.sys.Clock.now() - start_ns
+    let stopped_ns = progress.stopped_ns.load(.Acquire)
+    let interrupted = stopped_ns > 0
+    if std.tasks.scope_cancelled() || (attempts.is_empty() && (interrupted || !scheduled)) ||
+        (!interrupted && !scheduled && scenario.duration_ns == 0 && attempts.len() != scenario.requests) {
+        fail RunError { message: "run stopped before any results were complete" }
+    }
+    let slots = if !scheduled { attempts.len() } else if interrupted {
+        let due = latest_slot(scenario, std.num.max(stopped_ns, start_ns) - start_ns) + 1
+        std.num.max(std.num.min(due, scenario.requests), attempts.len())
+    } else { scenario.requests }
+    if scenario.duration_ns > 0 && !scheduled && attempts.len() >= MAX_ATTEMPTS {
+        std.sys.Stdio.eprintln("Stopped early: reached the $MAX_ATTEMPTS request limit.")
+    }
+    let report = make_report(scenario, move attempts, slots)
+    report.elapsed_ns = elapsed_ns
+    report.workers_peak = if ramps_workers { progress.workers_peak.load(.Relaxed) } else { progress.workers.load(.Relaxed) }
+    report.scheduled = slots
+    report.dropped = slots - report.attempts
+    report.bytes_out = progress.bytes_out.load(.Relaxed)
+    report.interrupted = interrupted
+    report
+}
+
+priv fn run_fixed(
+    scenario: Scenario, targets: Vec<ResolvedTarget>, workers: u64,
+    progress: RunProgress, track: bool, stream: bool,
+) -> Vec<Attempt>
+    needs { bloodload_curl.CurlSys, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, tls.Tls }
+    fails { RunError } {
+    let ramps_workers = !scenario.worker_stages.is_empty()
+    if !ramps_workers { progress.workers.store(workers, .Relaxed) }
+    let shared = WorkerShared {
+        warmup_index: std.sync.Atomic.new(0u64),
+        measure_index: std.sync.Atomic.new(0u64),
+        warmed: std.sync.Barrier.new(workers),
+    }
+    let collected: std.sync.Mutex<Vec<Attempt>> = std.sync.Mutex.new([])
+    defer { let _ = std.sync.Mutex.into_inner(move collected) }
+    let failure: std.sync.Mutex<str> = std.sync.Mutex.new("")
+    defer { let _ = std.sync.Mutex.into_inner(move failure) }
+    // `for_n_bounded` stops at 64 threads, which would leave the start barrier waiting forever.
+    scope {
+        let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+        defer Vec.drain_with(move jobs, |move job: std.tasks.Task<(), std.tasks.NoError>| {
+            std.tasks.Task.join_ok(move job)
+        })
+        for id in 0..workers {
+            jobs.push_linear(fork {
+                try {
+                    let samples = if ramps_workers {
+                        ramping_worker(scenario, targets, id, shared, progress, track, stream)?
+                    } else {
+                        worker(scenario, targets, shared, progress, track, stream)?
+                    }
+                    collected.with { mut all => for sample in samples { all.push(sample) } }
+                } catch {
+                    RunError { message } => failure.with { mut first =>
+                        if first.is_empty() { first = message.clone() }
+                    },
+                }
+            })
+        }
+    }
+    let message = failure.with { mut first => first.clone() }
+    if !message.is_empty() { fail RunError { message } }
+    collected.with { mut all => std.mem.take(mut all) }
+}
+
+priv fn worker(
+    scenario: Scenario,
+    targets: Vec<ResolvedTarget>,
+    shared: WorkerShared,
+    progress: RunProgress,
+    track: bool,
+    stream: bool,
+) -> Vec<Attempt>
+    needs { bloodload_curl.CurlSys, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, tls.Tls }
+    fails { RunError } {
+    let connection = open_worker_connection(scenario) catch {
+        err => {
+            let _ = shared.warmed.wait()
+            fail RunError { message: "could not open HTTP worker connection" }
+        },
+    }
+    defer close_worker_connection(move connection)
+
+    warm_up(mut connection, scenario, targets, shared, progress, true)?
+    let start_ns = progress.start_ns.load(.Acquire)
+    let samples: Vec<Attempt> = []
+    let until = if scenario.duration_ns == 0 { std.u64.MAX } else { start_ns + scenario.duration_ns }
+    let spacing = worker_spacing(scenario)
+    let next_start = start_ns
+    loop {
+        let index = if open_loop(scenario) {
+            let .Some(slot) = claim_arrival(shared.measure_index, start_ns, until, scenario, progress) else { break }
+            slot
+        } else {
+            let current = if spacing > 0 || scenario.duration_ns > 0 { std.sys.Clock.now() } else { start_ns }
+            if current >= until || halted(progress) { break }
+            if next_start >= until {
+                let _ = pause_until(progress, until)
+                break
+            }
+            let claimed = shared.measure_index.fetch_add(1, .Relaxed)
+            if claimed >= scenario.requests { break }
+            if spacing > 0 && current < next_start {
+                if !pause_until(progress, next_start) { break }
+                if std.sys.Clock.now() >= until { break }
+            }
+            if spacing > 0 { next_start = std.sys.Clock.now() + spacing }
+            claimed
+        }
+        let sample = measured_attempt(mut connection, scenario, targets, index, progress, track, stream)?
+        samples.push(sample)
+    }
+    samples
+}
+
+/// Runs the unmeasured requests, then waits for every worker before the measured clock starts.
+priv fn warm_up(
+    mut connection: WorkerConnection, scenario: Scenario, targets: Vec<ResolvedTarget>,
+    shared: WorkerShared, progress: RunProgress, participates: bool,
+) needs { bloodload_curl.CurlSys, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { RunError } {
+    let warmup_ok = try {
+        while participates && !halted(progress) {
+            let index = shared.warmup_index.fetch_add(1, .Relaxed)
+            if index >= scenario.warmup { break }
+            let _ = attempt(mut connection, scenario, targets[index % targets.len()], progress.cancel, .None)?
+        }
+        true
+    } catch {
+        RunError { .. } => false,
+    }
+    let _ = shared.warmed.wait()
+    let _ = progress.start_ns.compare_exchange(0, std.sys.Clock.now(), .AcqRel, .Acquire)
+    progress.phase.store(3, .Release)
+    if !warmup_ok { fail RunError { message: "warmup worker failed" } }
+}
+
+priv fn measured_attempt(
+    mut connection: WorkerConnection, scenario: Scenario, targets: Vec<ResolvedTarget>,
+    index: u64, progress: RunProgress, track: bool, stream: bool,
+) -> Attempt
+    needs { bloodload_curl.CurlSys, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, tls.Tls }
+    fails { RunError } {
+    if track { let _ = progress.started.fetch_add(1, .Relaxed) }
+    let target_index = index % targets.len()
+    let ramps_workers = !scenario.worker_stages.is_empty()
+    let sent_at = if stream || ramps_workers { std.sys.Clock.now() } else { 0u64 }
+    let wall_at = if stream { std.time.format_rfc3339(std.sys.Clock.wall()) } else { "" }
+    let sample = attempt(mut connection, scenario, targets[target_index], progress.cancel, .Some(index))?
+    let bytes_out = body_length(targets[target_index].request.body)
+    if bytes_out > 0 { let _ = progress.bytes_out.fetch_add(bytes_out, .Relaxed) }
+    let start_ns = progress.start_ns.load(.Acquire)
+    if ramps_workers {
+        sample.stage = time_stage(scenario.worker_stages, sent_at - start_ns).to_u8()
+    } else if !scenario.rate_stages.is_empty() {
+        sample.stage = slot_stage(scenario.rate_stages, index).to_u8()
+    }
+    if stream {
+        write_sample(progress.output, SampleRecord {
+            sequence: index,
+            target_index,
+            start_ns: sent_at - start_ns,
+            timestamp: wall_at,
+            method: http.method_name(targets[target_index].request.method),
+            url: targets[target_index].request.url.clone(),
+            elapsed_ns: std.sys.Clock.now() - sent_at,
+            status: sample.status,
+            timed_out: sample.timed_out,
+            bytes_in: sample.bytes_in.to_u64(),
+            bytes_out,
+        })?
+    }
+    if track { record_completion(progress, sample) }
+    sample
+}
+
+priv fn attempt(
+    mut connection: WorkerConnection,
+    scenario: Scenario,
+    target: ResolvedTarget,
+    cancel: std.tasks.CancelSource,
+    ordinal: Option<u64>,
+) -> Attempt
+    needs { bloodload_curl.CurlSys, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { RunError } {
+    let request = target.request.clone()
+    if !scenario.ordinal_header.is_empty() {
+        if ordinal is .Some(index) {
+            request = request.with_header(scenario.ordinal_header, "$index") catch {
+                err => fail RunError { message: "could not set request ordinal" }
+            }
+        }
+    }
+    if scenario.curl is .Some(config) {
+        return curl_attempt(mut connection.curl, config, request, scenario.deadline_ms, cancel)?
+    }
+    let started = std.sys.Clock.now()
+    let (status, _, bytes) = try {
+        bloodload_http.send_once(mut connection.native, move request, target.addresses, cancel)?
+    } catch {
+        http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } =>
+            return Attempt { timed_out: true },
+        http.ClientError.Request { .. } | http.ClientError.Response { .. } =>
+            return Attempt {},
+        std.sys.IoError { .. } | bloodload_http.TransportStateError {} | bloodload_http.RequestCancelled {} =>
+            fail RunError { message: "HTTP worker interrupted or failed" },
+    }
+    Attempt { status, latency_ns: std.sys.Clock.now() - started, bytes_in: sample_bytes(bytes) }
+}
+
+priv fn sample_bytes(bytes: u64) -> u32 {
+    std.num.min(bytes, std.u32.MAX.to_u64()).to_u32()
+}
+
+priv fn body_length(body: http.ClientBody) -> u64 {
+    match body {
+        .Bytes { data } => data.len(),
+        .Text { data } | .Json { data } => data.len(),
+        .Empty => 0,
+    }
+}
+
+priv fn resolve_addresses(host: str) -> Vec<str> needs { std.sys.Dns } fails { RunError } {
+    let addresses = std.sys.Dns.resolve(host) catch {
+        err => fail RunError { message: "could not resolve target host" }
+    }
+    if addresses.is_empty() { fail RunError { message: "target host has no IP addresses" } }
+    addresses
+}

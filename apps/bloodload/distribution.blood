@@ -1,0 +1,83 @@
+namespace bloodload
+
+priv fn successful_latencies(samples: Vec<SampleRecord>) -> Vec<u64> {
+    let latencies: Vec<u64> = []
+    for sample in samples {
+        if is_success(sample.status) { latencies.push(sample.elapsed_ns) }
+    }
+    latencies.sort()
+    latencies
+}
+
+/// Accepts bounds such as `0,1ms,10ms`, with or without brackets. Returns nanoseconds.
+priv fn parse_buckets(text: str) -> Vec<u64> fails { InvalidScenario } {
+    let inner = text.replace("[", "").replace("]", "")
+    let bounds: Vec<u64> = []
+    for part in inner.split(",") {
+        let bound = bucket_bound(part.trim())?
+        if bounds.is_empty() && bound > 0 { bounds.push(0) }
+        if !bounds.is_empty() && bound <= bounds[bounds.len() - 1] {
+            fail InvalidScenario { message: "buckets must increase" }
+        }
+        bounds.push(bound)
+    }
+    bounds
+}
+
+priv fn bucket_bound(text: str) -> u64 fails { InvalidScenario } {
+    let (suffix, scale): (u64, u64) = if text.ends_with("ns") { (2, 1) }
+        else if text.ends_with("us") { (2, 1_000) }
+        else if text.ends_with("ms") { (2, 1_000_000) }
+        else if text.ends_with("s") { (1, 1_000_000_000) }
+        else { (0, 1) }
+    let value = std.num.parse_u64(text[0..text.len() - suffix]) catch {
+        err => fail InvalidScenario { message: "buckets must look like 0,1ms,10ms" }
+    }
+    if (suffix == 0 && value != 0) || value > 3_600_000_000_000 / scale {
+        fail InvalidScenario { message: "bucket bounds need a unit of ns, us, ms, or s, up to 1 hour" }
+    }
+    value * scale
+}
+
+priv fn bucket_histogram(latencies: Vec<u64>, bounds: Vec<u64>, ascii: bool) -> str {
+    let counts: Vec<u64> = Vec.filled(bounds.len(), 0u64)
+    for latency in latencies {
+        let slot = bounds.len() - 1
+        while slot > 0 && latency < bounds[slot] { slot -= 1 }
+        counts[slot] += 1
+    }
+    let labels: Vec<str> = []
+    let width: u64 = 0
+    for i in 0..bounds.len() {
+        let upper = if i + 1 < bounds.len() { "${milliseconds(bounds[i + 1])} ms" } else { "and up" }
+        let label = "${milliseconds(bounds[i])} - $upper"
+        width = std.num.max(width, label.len())
+        labels.push(label)
+    }
+    let output = ""
+    let glyph = if ascii { "#" } else { "█" }
+    for i in 0..counts.len() {
+        let share = counts[i].to_f64() * 100.0 / std.num.max(latencies.len(), 1).to_f64()
+        let bar = std.text.repeat(glyph, std.f64.ceil(share * 0.24).to_u64())
+        output.push("  ${std.text.repeat(" ", width - labels[i].len())}${labels[i]} | $bar ${counts[i]} (${std.f64.round(share * 100.0) / 100.0}%)\n")
+    }
+    output
+}
+
+/// The column layout HdrHistogram plotters read.
+priv fn hdr_plot(latencies: Vec<u64>) -> str {
+    let output = "Value(ms)  Percentile  TotalCount  1/(1-Percentile)\n"
+    if latencies.is_empty() { return output }
+    let count = latencies.len().to_f64()
+    let remaining: f64 = 1.0
+    while remaining * count >= 1.0 {
+        for step in 0..4 {
+            let quantile = 1.0 - remaining + remaining * step.to_f64() / 8.0
+            let rank = std.num.clamp(std.f64.ceil(quantile * count).to_u64(), 1, latencies.len())
+            output.push("${milliseconds(latencies[rank - 1])}  $quantile  $rank  ${1.0 / (1.0 - quantile)}\n")
+        }
+        remaining /= 2.0
+    }
+    output.push("${milliseconds(latencies[latencies.len() - 1])}  1.0  ${latencies.len()}  inf\n")
+    output
+}

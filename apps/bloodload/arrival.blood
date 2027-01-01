@@ -1,0 +1,60 @@
+namespace bloodload
+
+/// How late a slot may start before it is dropped. Covers the delay before the OS wakes a worker.
+priv const LATE_LIMIT_NS: u64 = 10_000_000
+
+priv fn arrival_offset(index: u64, rate: u64, period_ns: u64) -> u64 {
+    index * period_ns / rate
+}
+
+priv fn latest_arrival(elapsed_ns: u64, rate: u64, period_ns: u64) -> u64 {
+    ((elapsed_ns + 1) * rate - 1) / period_ns
+}
+
+/// Whether the schedule sets the request rate, independent of how fast responses arrive.
+priv fn open_loop(scenario: Scenario) -> bool {
+    scenario.arrival_rate > 0 || !scenario.rate_stages.is_empty()
+}
+
+priv fn slot_offset(scenario: Scenario, slot: u64) -> u64 {
+    if scenario.rate_stages.is_empty() { arrival_offset(slot, scenario.arrival_rate, scenario.arrival_period_ns) }
+    else { ramp_offset(scenario.rate_stages, slot) }
+}
+
+priv fn latest_slot(scenario: Scenario, elapsed_ns: u64) -> u64 {
+    if scenario.rate_stages.is_empty() { latest_arrival(elapsed_ns, scenario.arrival_rate, scenario.arrival_period_ns) }
+    else { ramp_latest(scenario.rate_stages, elapsed_ns) }
+}
+
+/// The first slot that is not yet too late to send. A slot stays open until the next one is due.
+priv fn oldest_slot(scenario: Scenario, elapsed_ns: u64) -> u64 {
+    let latest = latest_slot(scenario, elapsed_ns)
+    if elapsed_ns < LATE_LIMIT_NS { return 0 }
+    std.num.min(latest, latest_slot(scenario, elapsed_ns - LATE_LIMIT_NS) + 1)
+}
+
+priv fn late_cutoff(until: u64) -> u64 {
+    if until == std.u64.MAX { until } else { until + LATE_LIMIT_NS }
+}
+
+priv fn claim_arrival(next: std.sync.Atomic<u64>, start_ns: u64, until: u64, scenario: Scenario, progress: RunProgress)
+    -> Option<u64> needs { std.sys.Clock, std.tasks.Tasks } {
+    let count = scenario.requests
+    let cutoff = late_cutoff(until)
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= cutoff || halted(progress) { return .None }
+        if now - start_ns >= slot_offset(scenario, count) + LATE_LIMIT_NS { return .None }
+        let previous = next.load(.Relaxed)
+        let index = std.num.max(previous, oldest_slot(scenario, now - start_ns))
+        if index >= count { return .None }
+        let (_, claimed) = next.compare_exchange(previous, index + 1, .Relaxed, .Relaxed)
+        if !claimed { continue }
+
+        let due = start_ns + slot_offset(scenario, index)
+        if now < due && !pause_until(progress, due) { return .None }
+        let resumed = std.sys.Clock.now()
+        if resumed >= cutoff || halted(progress) { return .None }
+        if index >= oldest_slot(scenario, resumed - start_ns) { return .Some(index) }
+    }
+}

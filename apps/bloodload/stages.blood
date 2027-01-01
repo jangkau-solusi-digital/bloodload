@@ -1,0 +1,158 @@
+namespace bloodload
+
+priv const MAX_STAGES: u64 = 100
+
+/// Moves linearly from `from` to `target`. A zero duration jumps straight to the target.
+@derive(Copy)
+priv struct Stage {
+    duration_ms: u64
+    from: u64
+    target: u64
+}
+
+priv struct Ramp {
+    stages: Vec<Stage>
+    unit: str
+}
+
+priv fn scenario_ramp(scenario: Scenario) -> Ramp {
+    if scenario.worker_stages.is_empty() { Ramp { stages: scenario.rate_stages.clone(), unit: "req/s" } }
+    else { Ramp { stages: scenario.worker_stages.clone(), unit: "workers" } }
+}
+
+priv fn build_stages(start: u64, steps: Vec<(u64, u64)>, limit: u64) -> Vec<Stage> fails { InvalidScenario } {
+    if steps.len() > MAX_STAGES { fail InvalidScenario { message: "use at most $MAX_STAGES stages" } }
+    let stages: Vec<Stage> = []
+    let from = start
+    let total: u64 = 0
+    let peak = start
+    for (duration_ms, target) in steps {
+        if target > limit { fail InvalidScenario { message: "stage targets must be between 0 and $limit" } }
+        stages.push(Stage { duration_ms, from, target })
+        from = target
+        total += duration_ms
+        peak = std.num.max(peak, target)
+    }
+    if total == 0 || total > 3_600_000 {
+        fail InvalidScenario { message: "stages must last between 1 ms and 1 hour in total" }
+    }
+    if peak == 0 { fail InvalidScenario { message: "at least one stage must have a target above 0" } }
+    stages
+}
+
+priv fn stages_duration_ms(stages: Vec<Stage>) -> u64 {
+    let total: u64 = 0
+    for stage in stages { total += stage.duration_ms }
+    total
+}
+
+priv fn stages_peak(stages: Vec<Stage>) -> u64 {
+    let peak: u64 = 0
+    for stage in stages { peak = std.num.max(peak, std.num.max(stage.from, stage.target)) }
+    peak
+}
+
+/// Arrival slots due before the end of the first `count` stages.
+priv fn slots_through(stages: Vec<Stage>, count: u64) -> u64 {
+    let doubled_ms: u64 = 0
+    for i in 0..count { doubled_ms += (stages[i].from + stages[i].target) * stages[i].duration_ms }
+    (doubled_ms + 1999) / 2000
+}
+
+priv fn slot_stage(stages: Vec<Stage>, slot: u64) -> u64 {
+    let doubled_ms: u64 = 0
+    for i in 0..stages.len() {
+        doubled_ms += (stages[i].from + stages[i].target) * stages[i].duration_ms
+        if slot * 2000 < doubled_ms { return i }
+    }
+    stages.len() - 1
+}
+
+priv fn time_stage(stages: Vec<Stage>, elapsed_ns: u64) -> u64 {
+    let end: u64 = 0
+    for i in 0..stages.len() {
+        end += stages[i].duration_ms * 1_000_000
+        if elapsed_ns < end { return i }
+    }
+    stages.len() - 1
+}
+
+/// When a slot is due, from the area under the rate curve.
+priv fn ramp_offset(stages: Vec<Stage>, slot: u64) -> u64 {
+    let remaining = slot.to_f64()
+    let start_ms: u64 = 0
+    for stage in stages {
+        let seconds = stage.duration_ms.to_f64() / 1000.0
+        let from = stage.from.to_f64()
+        let area = (from + stage.target.to_f64()) * seconds / 2.0
+        if remaining <= area {
+            if remaining <= 0.0 { return start_ms * 1_000_000 }
+            let slope = (stage.target.to_f64() - from) / seconds
+            let root = std.f64.sqrt(std.f64.max(from * from + 2.0 * slope * remaining, 0.0))
+            let offset = std.f64.min(2.0 * remaining / (from + root), seconds)
+            return start_ms * 1_000_000 + std.f64.ceil(offset * 1_000_000_000.0).to_u64()
+        }
+        remaining -= area
+        start_ms += stage.duration_ms
+    }
+    start_ms * 1_000_000
+}
+
+/// The newest slot due at `elapsed_ns`.
+priv fn ramp_latest(stages: Vec<Stage>, elapsed_ns: u64) -> u64 {
+    let slots: f64 = 0.0
+    let start_ns: u64 = 0
+    for stage in stages {
+        let length_ns = stage.duration_ms * 1_000_000
+        if length_ns > 0 {
+            let inside = std.num.min(elapsed_ns - start_ns, length_ns).to_f64() / 1_000_000_000.0
+            let slope = (stage.target.to_f64() - stage.from.to_f64()) * 1000.0 / stage.duration_ms.to_f64()
+            slots += (stage.from.to_f64() + slope * inside / 2.0) * inside
+        }
+        start_ns += length_ns
+        if elapsed_ns <= start_ns { break }
+    }
+    std.f64.floor(slots).to_u64()
+}
+
+/// The next time at or after `elapsed_ns` when the rounded worker target includes this worker.
+priv fn next_worker_start(stages: Vec<Stage>, worker: u64, elapsed_ns: u64) -> Option<u64> {
+    let level = worker.to_f64() + 0.5
+    let start_ns: u64 = 0
+    for stage in stages {
+        let length_ns = stage.duration_ms * 1_000_000
+        let end_ns = start_ns + length_ns
+        if elapsed_ns < end_ns {
+            let from = stage.from.to_f64()
+            let change = stage.target.to_f64() - from
+            let at = std.num.max(elapsed_ns, start_ns)
+            let current = from + change * (at - start_ns).to_f64() / length_ns.to_f64()
+            if current >= level { return .Some(at) }
+            if stage.target.to_f64() > level {
+                let crossing = std.f64.ceil((level - from) / change * length_ns.to_f64()).to_u64()
+                return .Some(std.num.max(start_ns + crossing, at + 1))
+            }
+        }
+        start_ns = end_ns
+    }
+    .None
+}
+
+priv fn worker_active(stages: Vec<Stage>, worker: u64, elapsed_ns: u64) -> bool {
+    next_worker_start(stages, worker, elapsed_ns) is .Some(at) && at == elapsed_ns
+}
+
+/// The scheduled rate or worker count at `elapsed_ns`, rounded.
+priv fn stage_level(stages: Vec<Stage>, elapsed_ns: u64) -> u64 {
+    let start_ns: u64 = 0
+    for stage in stages {
+        let length_ns = stage.duration_ms * 1_000_000
+        if elapsed_ns < start_ns + length_ns {
+            let share = (elapsed_ns - start_ns).to_f64() / length_ns.to_f64()
+            let change = stage.target.to_f64() - stage.from.to_f64()
+            return std.f64.round(stage.from.to_f64() + change * share).to_u64()
+        }
+        start_ns += length_ns
+    }
+    stages[stages.len() - 1].target
+}

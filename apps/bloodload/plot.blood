@@ -1,0 +1,137 @@
+namespace bloodload
+
+priv const PLOT_HEAD: str = """
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloodload report</title>
+<style>
+:root{color-scheme:dark;--page:#100e11;--panel:#171419;--line:#39313b;--text:#fff3f0;--muted:#c1b0ba;--red:#ff5e76}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--text);font:15px/1.55 system-ui,sans-serif}
+main{max-width:72rem;margin:auto;padding:clamp(1rem,5vw,4rem)}
+header{border-top:3px solid var(--red);padding:1.4rem 0 1.75rem}
+h1,h2,p{margin:.15rem 0}h1{font-size:clamp(2rem,6vw,4rem);letter-spacing:-.06em;line-height:1.04}
+h2{font-size:1.12rem}.tag,.metrics dt,th{font:12px/1.5 ui-monospace,monospace}
+.tag{color:var(--red);letter-spacing:.14em;text-transform:uppercase}p,.metrics dt{color:var(--muted)}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(7rem,1fr));margin:0 0 1.4rem;border-block:1px solid var(--line)}
+.metrics div{padding:.85rem .7rem}.metrics dd{margin:0;font:700 1.25rem/1.5 ui-monospace,monospace}
+figure{margin:0;background:var(--panel);border:1px solid var(--line);padding:clamp(.65rem,2vw,1.25rem)}
+canvas{display:block;width:100%;height:clamp(15rem,42vw,25rem);margin-top:1rem}
+canvas:focus-visible,summary:focus-visible{outline:2px solid var(--red);outline-offset:3px}
+#readout{min-height:1.65rem;color:var(--text);font:13px/1.5 ui-monospace,monospace}
+details{margin-top:1rem}summary{cursor:pointer;color:var(--muted)}
+table{border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{text-align:right;padding:.3rem .8rem;border-bottom:1px solid var(--line)}
+</style>
+<main><header><p class="tag">Bloodload / Run report</p>
+"""
+
+priv const PLOT_SCRIPT: str = """
+<script>
+const canvas = document.querySelector('canvas');
+const context = canvas.getContext('2d');
+const readout = document.querySelector('#readout');
+const points = [...document.querySelectorAll('tbody tr')].map(row =>
+  Array.from(row.cells, cell => Number(cell.textContent)));
+const end = Math.max(Number(canvas.dataset.elapsed), ...points.map(point => point[0]), 1);
+const limit = Math.max(...points.map(point => point[1]), .01) * 1.12;
+let selected = -1;
+let positions = [];
+
+function draw() {
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = width * ratio;
+  canvas.height = height * ratio;
+  context.scale(ratio, ratio);
+  const left = 57, right = width - 17, top = 14, bottom = height - 34;
+  const x = time => left + time / end * (right - left);
+  const y = latency => bottom - latency / limit * (bottom - top);
+  context.font = '11px ui-monospace, monospace';
+  context.textBaseline = 'middle';
+  for (let tick = 0; tick <= 4; tick++) {
+    const fraction = tick / 4;
+    const py = y(fraction * limit);
+    context.strokeStyle = '#39313b';
+    context.beginPath(); context.moveTo(left, py); context.lineTo(right, py); context.stroke();
+    context.fillStyle = '#c1b0ba'; context.textAlign = 'right';
+    context.fillText((fraction * limit).toFixed(limit < 1 ? 2 : 1), left - 8, py);
+    context.textAlign = tick === 4 ? 'right' : tick === 0 ? 'left' : 'center';
+    context.fillText((fraction * end / 1000).toFixed(2) + ' s', x(fraction * end), bottom + 17);
+  }
+  context.textAlign = 'left';
+  context.fillText('ms', 3, 12);
+  positions = points.map(([time, latency]) => [x(time), y(latency)]);
+  positions.forEach(([px, py], index) => {
+    if (index === selected) {
+      context.strokeStyle = '#8e5969';
+      context.beginPath(); context.moveTo(px, top); context.lineTo(px, bottom); context.stroke();
+    }
+    context.fillStyle = index === selected ? '#fff3f0' : '#ff5e76';
+    context.beginPath(); context.arc(px, py, index === selected ? 5 : 3, 0, Math.PI * 2); context.fill();
+  });
+}
+
+function select(index) {
+  selected = index;
+  if (index < 0) {
+    readout.textContent = points.length ? 'Hover over the plot or use the arrow keys.' : 'No successful requests.';
+  } else {
+    const [time, latency, count] = points[index];
+    readout.textContent = (time / 1000).toFixed(3) + ' s · ' + latency.toFixed(3) + ' ms · ' +
+      count + (count === 1 ? ' request' : ' requests');
+  }
+  draw();
+}
+canvas.addEventListener('pointermove', event => {
+  if (!positions.length) return;
+  let nearest = 0;
+  positions.forEach(([x], index) => {
+    if (Math.abs(x - event.offsetX) < Math.abs(positions[nearest][0] - event.offsetX)) nearest = index;
+  });
+  if (nearest !== selected) select(nearest);
+});
+canvas.addEventListener('pointerleave', () => select(-1));
+canvas.addEventListener('keydown', event => {
+  if (!points.length || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+  event.preventDefault();
+  select(Math.min(points.length - 1, Math.max(0, selected + (event.key === 'ArrowRight' ? 1 : -1))));
+});
+new ResizeObserver(draw).observe(canvas);
+select(-1);
+</script></main></html>
+"""
+
+priv fn escape_html(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+priv fn plot_results(recorded: RecordedRun, title: str) -> str {
+    let report = recorded.report
+    let output = PLOT_HEAD.clone()
+    output.push("<h1>${escape_html(title)}</h1></header>")
+    output.push("<dl class=\"metrics\"><div><dt>Completed</dt><dd>${report.attempts}</dd></div><div><dt>Dropped</dt><dd>${report.dropped}</dd></div><div><dt>Peak workers</dt><dd>${report.workers_peak}</dd></div><div><dt>p95 latency</dt><dd>${latency_value(report.p95_ns)}</dd></div></dl>")
+    output.push("<figure><figcaption><h2>Successful request latency over time</h2><p>Each point is the slowest successful request in its time window.</p></figcaption>")
+    output.push("<canvas tabindex=\"0\" aria-label=\"Latency scatter plot. Use the arrow keys to inspect points.\" data-elapsed=\"${milliseconds(report.elapsed_ns)}\"></canvas><p id=\"readout\" aria-live=\"polite\"></p>")
+    output.push("<details><summary>View data</summary><table><thead><tr><th>Start offset (ms)</th><th>Maximum (ms)</th><th>Requests</th></tr></thead><tbody>")
+    let width = report.elapsed_ns / 96 + 1
+    let buckets: Vec<u64> = Vec.filled(96, 0u64)
+    let counts: Vec<u64> = Vec.filled(96, 0u64)
+    for sample in recorded.samples {
+        if is_success(sample.status) {
+            let slot = std.num.min(sample.start_ns / width, 95)
+            buckets[slot] = std.num.max(buckets[slot], sample.elapsed_ns)
+            counts[slot] += 1
+        }
+    }
+    for i in 0..buckets.len() {
+        if counts[i] > 0 {
+            output.push("<tr><td>${milliseconds(i * width)}</td><td>${milliseconds(buckets[i])}</td><td>${counts[i]}</td></tr>")
+        }
+    }
+    output.push("</tbody></table></details></figure>")
+    output.push(PLOT_SCRIPT)
+    output
+}

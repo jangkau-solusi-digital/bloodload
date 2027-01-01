@@ -1,0 +1,54 @@
+namespace bloodload
+
+test "a linear ramp places slots by area under the rate" {
+    let stages = build_stages(0, [(2_000, 100), (1_000, 100), (1_000, 0)], 1000)?
+    assert slots_through(stages, 1) == 100
+    assert slots_through(stages, 2) == 200
+    assert slots_through(stages, 3) == 250
+    assert ramp_offset(stages, 0) == 0
+    assert ramp_offset(stages, 25) == 1_000_000_000
+    assert ramp_offset(stages, 100) == 2_000_000_000
+    assert ramp_offset(stages, 150) == 2_500_000_000
+    assert ramp_offset(stages, 250) == 4_000_000_000
+    assert ramp_latest(stages, 999_999_999) == 24
+    assert ramp_latest(stages, 1_000_000_000) == 25
+    assert ramp_latest(stages, 4_000_000_000) == 250
+}
+
+test "slot offsets never move backwards across steps and pauses" {
+    let stages = build_stages(50, [(0, 200), (500, 200), (300, 0), (400, 0), (700, 333)], 1000)?
+    let previous: u64 = 0
+    for slot in 0..slots_through(stages, 5) {
+        let due = ramp_offset(stages, slot)
+        assert due >= previous
+        assert ramp_latest(stages, due + 1000) >= slot
+        if due > 1000 { assert ramp_latest(stages, due - 1000) < slot }
+        previous = due
+    }
+    assert previous < stages_duration_ms(stages) * 1_000_000
+}
+
+test "slots belong to the stage that schedules them" {
+    let stages = build_stages(10, [(1_000, 10), (0, 20), (1_000, 20)], 1000)?
+    assert slot_stage(stages, 9) == 0
+    assert slot_stage(stages, 10) == 2
+    assert slot_stage(stages, 29) == 2
+}
+
+test "workers start and stop at the rounded target" {
+    let stages = build_stages(1, [(1_000, 3), (1_000, 0), (1_000, 0), (1_000, 1)], 64)?
+    assert worker_active(stages, 0, 0)
+    assert !worker_active(stages, 1, 0)
+    assert next_worker_start(stages, 1, 0) == Option.Some(250_000_000u64)
+    assert next_worker_start(stages, 2, 0) == Option.Some(750_000_000u64)
+    assert !worker_active(stages, 2, 1_200_000_000)
+    assert next_worker_start(stages, 2, 1_200_000_000) is .None
+    assert next_worker_start(stages, 0, 2_000_000_000) == Option.Some(3_500_000_000u64)
+    assert next_worker_start(stages, 0, 4_000_000_000) is .None
+}
+
+test "stages reject an empty schedule" {
+    assert (try build_stages(0, [(1_000, 0)], 64)) is .Err
+    assert (try build_stages(5, [(0, 10)], 64)) is .Err
+    assert (try build_stages(5, [(1_000, 65)], 64)) is .Err
+}

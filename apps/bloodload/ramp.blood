@@ -1,0 +1,74 @@
+namespace bloodload
+
+priv struct WorkerShared {
+    warmup_index: std.sync.Atomic<u64>
+    measure_index: std.sync.Atomic<u64>
+    warmed: std.sync.Barrier
+}
+
+/// Parks between active periods. Each period opens its own connection because a server may close
+/// one that sits idle while the worker is parked.
+priv fn ramping_worker(
+    scenario: Scenario, targets: Vec<ResolvedTarget>, id: u64, shared: WorkerShared,
+    progress: RunProgress, track: bool, stream: bool,
+) -> Vec<Attempt>
+    needs { bloodload_curl.CurlSys, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, tls.Tls }
+    fails { RunError } {
+    let samples: Vec<Attempt> = []
+    active_period(scenario, targets, id, shared, progress, track, stream, true, mut samples)?
+    let start_ns = progress.start_ns.load(.Acquire)
+    while !halted(progress) && shared.measure_index.load(.Relaxed) < scenario.requests {
+        let elapsed = std.sys.Clock.now() - start_ns
+        let .Some(at) = next_worker_start(scenario.worker_stages, id, elapsed) else { break }
+        if at > elapsed && !pause_until(progress, start_ns + at) { break }
+        active_period(scenario, targets, id, shared, progress, track, stream, false, mut samples)?
+    }
+    samples
+}
+
+priv fn active_period(
+    scenario: Scenario, targets: Vec<ResolvedTarget>, id: u64, shared: WorkerShared,
+    progress: RunProgress, track: bool, stream: bool, first: bool, mut samples: Vec<Attempt>,
+) needs { bloodload_curl.CurlSys, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, tls.Tls }
+    fails { RunError } {
+    let connection = open_worker_connection(scenario) catch {
+        err => {
+            if first { let _ = shared.warmed.wait() }
+            fail RunError { message: "could not open HTTP worker connection" }
+        },
+    }
+    defer close_worker_connection(move connection)
+    if first {
+        let warms = id < std.num.max(scenario.worker_stages[0].from, 1)
+        warm_up(mut connection, scenario, targets, shared, progress, warms)?
+    }
+
+    let start_ns = progress.start_ns.load(.Acquire)
+    if !worker_active(scenario.worker_stages, id, std.sys.Clock.now() - start_ns) { return }
+    enter_worker(progress)
+    defer { let _ = progress.workers.fetch_sub(1, .Relaxed) }
+    let spacing = worker_spacing(scenario)
+    while !halted(progress) {
+        let sent_at = std.sys.Clock.now()
+        if !worker_active(scenario.worker_stages, id, sent_at - start_ns) { break }
+        let index = shared.measure_index.fetch_add(1, .Relaxed)
+        if index >= scenario.requests { break }
+        samples.push(measured_attempt(mut connection, scenario, targets, index, progress, track, stream)?)
+        if spacing > 0 && !pause_until(progress, sent_at + spacing) { break }
+    }
+}
+
+priv fn enter_worker(progress: RunProgress) {
+    let active = progress.workers.fetch_add(1, .Relaxed) + 1
+    let peak = progress.workers_peak.load(.Relaxed)
+    while active > peak {
+        let (current, updated) = progress.workers_peak.compare_exchange(peak, active, .Relaxed, .Relaxed)
+        if updated { break }
+        peak = current
+    }
+}
+
+priv fn worker_spacing(scenario: Scenario) -> u64 {
+    if scenario.rate_per_worker == 0 { return 0 }
+    (1_000_000_000 + scenario.rate_per_worker - 1) / scenario.rate_per_worker
+}

@@ -1,0 +1,101 @@
+namespace bloodload
+
+priv const VALID_SCENARIO: str = """
+url = "http://api:8080/healthz"
+requests = 20
+concurrency = 2
+deadline_ms = 500
+p95_ms = 250
+error_basis_points = 0
+"""
+
+test "validates a service target without resolving it" {
+    let scenario = parse_scenario(VALID_SCENARIO)?
+    assert scenario.host == "api"
+    assert scenario.request.method is .Get
+    assert scenario.warmup == 0
+    assert scenario.error_basis_points == Option.Some(0u64)
+}
+
+test "rejects unknown fields and request framing headers" {
+    assert (try parse_scenario("${VALID_SCENARIO}\nextra = true")) is .Err
+    assert (try parse_scenario("${VALID_SCENARIO}\n[headers]\nContent-Length = \"2\"")) is .Err
+}
+
+test "budgets pass at equality and p95 requires a success" {
+    let scenario = parse_scenario(VALID_SCENARIO)?
+    let equal = make_report(scenario, [Attempt { status: 200, latency_ns: 250_000_000 }], 1)
+    assert equal.passed
+    let empty = make_report(scenario, [Attempt { timed_out: true }], 1)
+    assert !empty.passed
+    assert empty.p95_ns is .None
+    assert empty.timeouts == 1
+}
+
+test "optional percentile budgets participate in the verdict" {
+    let scenario = parse_scenario("${VALID_SCENARIO}\np50_ms = 3\np99_ms = 10")?
+    let samples: Vec<Attempt> = []
+    for _ in 0..19 { samples.push(Attempt { status: 200, latency_ns: 2_000_000 }) }
+    samples.push(Attempt { status: 200, latency_ns: 11_000_000 })
+    let report = make_report(scenario, move samples, 20)
+    assert report.p50_ns == Option.Some(2_000_000u64)
+    assert report.p50_passed == Option.Some(true)
+    assert report.p95_passed == Option.Some(true)
+    assert report.p99_ns == Option.Some(11_000_000u64)
+    assert report.p99_passed == Option.Some(false)
+    assert !report.passed
+}
+
+test "setup rejects a different origin" {
+    let text = "${VALID_SCENARIO}\n[[setup]]\nurl = \"http://another-host:8080/login\""
+    assert (try parse_scenario(text)) is .Err
+}
+
+priv const STAGED_SCENARIO: str = """
+url = "http://api:8080/healthz"
+concurrency = 2
+deadline_ms = 500
+p95_ms = 250
+error_basis_points = 0
+"""
+
+test "rate stages replace the request count" {
+    let scenario = parse_scenario("${STAGED_SCENARIO}\n[[stages]]\nduration_ms = 2000\narrival_rate = 100\n[[stages]]\nduration_ms = 1000\narrival_rate = 100")?
+    assert scenario.requests == 200
+    assert scenario.duration_ns == 3_000_000_000
+    assert scenario.worker_stages.is_empty()
+}
+
+test "worker stages start from the configured concurrency" {
+    let scenario = parse_scenario("${STAGED_SCENARIO}\n[[stages]]\nduration_ms = 1000\nworkers = 8")?
+    assert scenario.worker_stages[0].from == 2
+    assert stages_peak(scenario.worker_stages) == 8
+    assert scenario.rate_stages.is_empty()
+}
+
+test "stages reject mixed units, request counts, and unknown fields" {
+    let rate = "\n[[stages]]\nduration_ms = 1000\narrival_rate = 10"
+    let workers = "\n[[stages]]\nduration_ms = 1000\nworkers = 2"
+    assert (try parse_scenario("$STAGED_SCENARIO$rate$workers")) is .Err
+    assert (try parse_scenario("${STAGED_SCENARIO}\nrequests = 5$rate")) is .Err
+    assert (try parse_scenario("${STAGED_SCENARIO}\narrival_rate = 5$workers")) is .Err
+    assert (try parse_scenario("${STAGED_SCENARIO}\n[[stages]]\nduration_ms = 1000\nrate = 10")) is .Err
+}
+
+test "stage results separate dropped slots, errors, and latency" {
+    let scenario = parse_scenario("${STAGED_SCENARIO}\narrival_rate = 2\n[[stages]]\nduration_ms = 1000\narrival_rate = 2\n[[stages]]\nduration_ms = 1000\narrival_rate = 4")?
+    let report = make_report(scenario, [
+        Attempt { status: 200, latency_ns: 1_000_000 },
+        Attempt { status: 200, latency_ns: 2_000_000 },
+        Attempt { status: 200, latency_ns: 9_000_000, stage: 1 },
+        Attempt { status: 503, stage: 1 },
+    ], 5)
+    assert report.stages.len() == 2
+    assert report.stages[0].scheduled == 2
+    assert report.stages[0].dropped == 0
+    assert report.stages[0].p95_ns == Option.Some(2_000_000u64)
+    assert report.stages[1].scheduled == 3
+    assert report.stages[1].dropped == 1
+    assert report.stages[1].errors == 1
+    assert report.stages[1].p95_ns == Option.Some(9_000_000u64)
+}

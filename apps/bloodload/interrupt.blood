@@ -1,0 +1,35 @@
+namespace bloodload
+
+priv const PAUSE_SLICE_NS: u64 = 50_000_000
+
+/// Runs on the thread that opened the watcher, until the run reports that it finished. The first
+/// Ctrl+C or SIGTERM stops new requests. A second one abandons requests in flight.
+priv fn watch_signals(watcher: std.sys.SignalWatcher, finished: std.sync.Channel<bool>, progress: RunProgress)
+    needs { std.sys.Signals, std.sys.Clock, std.sys.Stdio } {
+    while finished.recv_timeout(PAUSE_SLICE_NS) is .Err(_) {
+        if (try std.sys.Signals.try_recv(watcher)) is .Ok(.Some(_)) {
+            if progress.stopped_ns.load(.Acquire) > 0 {
+                progress.cancel.cancel()
+            } else {
+                progress.stopped_ns.store(std.num.max(std.sys.Clock.now(), 1), .Release)
+                std.sys.Stdio.eprintln("\nStopping. Waiting for requests in flight; press Ctrl+C again to abandon them.")
+            }
+        }
+    }
+}
+
+priv fn halted(progress: RunProgress) -> bool {
+    progress.stopped_ns.load(.Acquire) > 0 || std.tasks.scope_cancelled()
+}
+
+/// Waits until `until_ns`. Returns false if the run was stopped first.
+priv fn pause_until(progress: RunProgress, until_ns: u64) -> bool needs { std.sys.Clock, std.tasks.Tasks } {
+    loop {
+        if halted(progress) { return false }
+        let now = std.sys.Clock.now()
+        if now >= until_ns { return true }
+        std.tasks.sleep(std.time.nanos(std.num.min(until_ns - now, PAUSE_SLICE_NS))) catch {
+            std.tasks.Cancelled {} => return false,
+        }
+    }
+}

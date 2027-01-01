@@ -1,0 +1,85 @@
+namespace bloodload
+
+priv struct TargetSpec {
+    url: str
+    method: str
+    headers: Vec<(str, str)> = []
+    body: Option<Vec<u8>> = .None
+}
+
+priv fn read_cli_input(path: str) -> str needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed } {
+    if path != "-" { return std.sys.Fs.read_text(path)? }
+    let bytes = std.sys.Stdio.read_all_bytes(256 * 1024 * 1024)?
+    bytes.to_str()?
+}
+
+priv fn parse_target_lines(text: str) -> Vec<TargetSpec> needs { std.sys.Fs } fails { InvalidScenario, std.sys.IoError } {
+    let targets: Vec<TargetSpec> = []
+    let active: Option<u64> = .None
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.is_empty() {
+            active = .None
+        } else if !line.starts_with("#") {
+            let words = std.text.split_whitespace(line)
+            if words.len() == 2 && !words[0].ends_with(":") && words[1].starts_with("http") {
+                targets.push(TargetSpec { method: words[0].clone(), url: words[1].clone() })
+                active = .Some(targets.len() - 1)
+            } else if active is .Some(index) {
+                if line.starts_with("@") {
+                    if targets[index].body.is_some() || line.len() == 1 {
+                        fail InvalidScenario { message: "target requires exactly one body file path" }
+                    }
+                    targets[index].body = .Some(std.sys.Fs.read(line[1..line.len()])?)
+                } else {
+                    let colon = line.find(":") catch {
+                        std.NotFound {} => fail InvalidScenario { message: "expected a target header or METHOD URL" }
+                    }
+                    targets[index].headers.push((line[0..colon].trim(), line[colon + 1..line.len()].trim()))
+                }
+            } else {
+                fail InvalidScenario { message: "expected METHOD URL in targets" }
+            }
+        }
+    }
+    if targets.is_empty() { fail InvalidScenario { message: "no HTTP targets" } }
+    targets
+}
+
+@derive(std.Json)
+priv struct JsonTarget {
+    url: str
+    method: str
+    body: Option<str> = .None
+    header: Option<Map<str, Vec<str>>> = .None
+}
+
+priv fn parse_json_targets(text: str) -> Vec<TargetSpec> fails { InvalidScenario } {
+    let targets: Vec<TargetSpec> = []
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.is_empty() { continue }
+        let target = std.json.decode<JsonTarget>(line) catch {
+            err => fail InvalidScenario { message: "invalid JSON target" }
+        }
+        let body: Option<Vec<u8>> = match target.body {
+            .None => .None,
+            .Some(value) => .Some(std.enc.base64_decode_vec(value, .Standard) catch {
+                std.Malformed { .. } => fail InvalidScenario { message: "invalid base64 target body" }
+            }),
+        }
+        let headers: Vec<(str, str)> = []
+        if target.header is .Some(fields) {
+            for name in fields.keys_view() {
+                let values = fields.get_view(name) ?? continue
+                for value in values {
+                    headers.push((name.clone(), value.clone()))
+                }
+            }
+        }
+        targets.push(TargetSpec { url: target.url, method: target.method, headers, body })
+    }
+    if targets.is_empty() { fail InvalidScenario { message: "no JSON targets" } }
+    targets
+}

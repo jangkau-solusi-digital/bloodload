@@ -1,0 +1,207 @@
+namespace bloodload
+
+priv const USAGE: str = "Usage: bloodload attack <url> [options]\n       bloodload check <scenario.toml>\n       bloodload run <scenario.toml> [options]\n       bloodload report|encode|plot [results.ndjson]\n       bloodload --version\n"
+
+/// The shell convention for a run ended by SIGINT.
+priv const INTERRUPTED: u8 = 130
+
+@derive(cli.Command)
+@cli.Command(name: "bloodload run", about: "Run an HTTP regression scenario")
+priv struct RunArgs {
+    @cli.Command(positional: true, help: "TOML scenario path")
+    scenario: str
+    @cli.Command(help: "Report format: text, json, or ndjson")
+    report: str = "text"
+    @cli.Command(help: "Progress output: auto, plain, or never")
+    progress: str = "auto"
+    @cli.Command(help: "Color: auto, always, or never")
+    color: str = "auto"
+    @cli.Command(help: "Use ASCII chart glyphs")
+    ascii: bool = false
+    @cli.Command(help: "Expose Prometheus metrics on this loopback port (0 picks a free port)")
+    prometheus_port: Option<u64> = .None
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, tls.Disabled, bloodload_curl.CurlSys } {
+        let args = std.os.args()
+        try { dispatch(args)? } catch {
+            InvalidScenario { message } => {
+                std.sys.Stdio.eprintln(message)
+                2
+            },
+            RunError { message } => {
+                std.sys.Stdio.eprintln(message)
+                2
+            },
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("could not read input or write output")
+                2
+            },
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("scenario must be UTF-8")
+                2
+            },
+            usage => cli.report(usage),
+        }
+    }
+}
+
+priv fn dispatch(args: Vec<str>) -> u8
+    needs { std.sys.Signals, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.sys.Process, std.tasks.Tasks, tls.Tls, bloodload_curl.CurlSys }
+    fails { InvalidScenario, RunError, std.sys.IoError, std.Malformed, cli.Usage } {
+    if args.is_empty() { fail InvalidScenario { message: USAGE } }
+    let rest = args.slice(1, args.len())
+    match args[0] {
+        "--version" if rest.is_empty() => {
+            std.sys.Stdio.write_out("bloodload 0.1.0\n")?
+            0
+        },
+        "--help" | "-h" if rest.is_empty() => {
+            std.sys.Stdio.write_out(USAGE)?
+            0
+        },
+        "check" if rest.len() == 1 => {
+            let _ = parse_scenario(std.sys.Fs.read_text(rest[0])?)?
+            std.sys.Stdio.write_out("Scenario valid\n")?
+            0
+        },
+        "attack" => {
+            let options = cli.parse<AttackArgs>(rest)?
+            let display = display_options(options.report, options.color, options.progress, options.ascii)?
+            run_and_report(direct_scenario(options)?, display)?
+        },
+        "run" => {
+            let options = cli.parse<RunArgs>(rest)?
+            let display = display_options(options.report, options.color, options.progress, options.ascii)?
+            let scenario = parse_scenario(std.sys.Fs.read_text(options.scenario)?)?
+            if options.prometheus_port is .Some(port) {
+                scenario.prometheus_port = .Some(bounded_number("prometheus-port", port, 0, 65_535)?)
+            }
+            run_and_report(move scenario, display)?
+        },
+        "report" => {
+            let options = cli.parse<ReportArgs>(rest)?
+            let hdr = options.report == "hdr"
+            let display = display_options(if hdr { "text" } else { options.report }, "auto", "never", options.ascii)?
+            if display.stream { fail InvalidScenario { message: "report format must be text, json, or hdr" } }
+            if options.buckets.is_some() && (hdr || display.json) {
+                fail InvalidScenario { message: "--buckets applies to the text report" }
+            }
+            let bounds: Option<Vec<u64>> = if options.buckets is .Some(text) { Option.Some(parse_buckets(text)?) } else { .None }
+            let recorded = read_recorded_run(options.input ?? "-", options.from_format)?
+            let text = if hdr {
+                hdr_plot(successful_latencies(recorded.samples))
+            } else if display.json {
+                "${std.json.encode(recorded.report)}\n"
+            } else if bounds is .Some(limits) {
+                let bars = bucket_histogram(successful_latencies(recorded.samples), limits, display.ascii)
+                summarize_report(recorded.report, display, bars)
+            } else {
+                summarize_report(recorded.report, display)
+            }
+            std.sys.Stdio.write_out_no_sigpipe(text)?
+            if recorded.report.passed { 0 } else { 1 }
+        },
+        "encode" => {
+            let options = cli.parse<EncodeArgs>(rest)?
+            encode_results(options.input ?? "-", options.from_format, options.to)?
+            0
+        },
+        "plot" => {
+            let options = cli.parse<PlotArgs>(rest)?
+            let recorded = read_recorded_run(options.input ?? "-", options.from_format)?
+            std.sys.Stdio.write_out_no_sigpipe(plot_results(recorded, options.title))?
+            0
+        },
+        _ => fail InvalidScenario { message: USAGE },
+    }
+}
+
+priv fn run_and_report(move scenario: Scenario, display: Display) -> u8
+    needs { std.sys.Signals, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Dns, std.tasks.Tasks, tls.Tls, bloodload_curl.CurlSys }
+    fails { RunError, std.sys.IoError } {
+    load_setup_bodies(mut scenario)?
+    let progress = new_progress(scenario.prometheus_port.is_some())
+    defer { let _ = std.sync.Mutex.into_inner(move progress.output) }
+    defer progress.cancel.close()
+    let watcher = std.sys.Signals.open([.Int, .Term])?
+    defer std.sys.Signals.close(move watcher) ?? ()
+    let finished = std.sync.Channel.new<bool>(1)
+    defer std.sync.Channel.release(move finished)
+    let outcome = scope {
+        let job = fork {
+            let result = try run_selected(scenario.clone(), display, progress)
+            let _ = finished.try_send(true)
+            result
+        }
+        watch_signals(watcher, finished, progress)
+        std.tasks.Task.join_ok(move job)
+    }
+    let report = outcome?
+    if display.stream {
+        write_stream_summary(report)?
+    } else if display.json {
+        std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
+    } else {
+        std.sys.Stdio.write_out(summarize_report(report, display))?
+    }
+    if report.interrupted { return INTERRUPTED }
+    if report.passed { 0 } else { 1 }
+}
+
+priv fn run_selected(move scenario: Scenario, display: Display, progress: RunProgress) -> Report
+    needs { std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Dns, std.tasks.Tasks, tls.Tls, bloodload_curl.CurlSys }
+    fails { RunError } {
+    if scenario.prometheus_port is .Some(port) {
+        run_with_prometheus(move scenario, display, progress, port)?
+    } else {
+        run_with_display(move scenario, display, progress)?
+    }
+}
+
+priv fn run_with_display(move scenario: Scenario, display: Display, progress: RunProgress) -> Report
+    needs { std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Dns, std.tasks.Tasks, tls.Tls, bloodload_curl.CurlSys }
+    fails { RunError } {
+    if display.progress == 0 {
+        execute(move scenario, progress, progress.metrics_enabled, display.stream)?
+    } else {
+        let requests = scenario.requests
+        let duration_ns = scenario.duration_ns
+        let ramp = scenario_ramp(scenario)
+        defer {
+            if display.progress == 2 { std.sys.Stdio.write_err_bytes_no_sigpipe("\r\x1b[2K") ?? () }
+        }
+        scope {
+            let monitor = fork { progress_loop(progress, requests, duration_ns, ramp, display.progress) }
+            defer std.tasks.Task.cancel(move monitor)
+            execute(move scenario, progress, true, display.stream)?
+        }
+    }
+}
+
+priv fn run_with_prometheus(move scenario: Scenario, display: Display, progress: RunProgress, port: u64) -> Report
+    needs { std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Dns, std.tasks.Tasks, tls.Tls, bloodload_curl.CurlSys }
+    fails { RunError } {
+    let ports = std.sync.Channel.new<u64>(1)
+    defer std.sync.Channel.release(move ports)
+    let sink = ports.sink()
+    defer std.sync.Sink.release(move sink)
+    let failed = std.sync.Atomic.new(false)
+    let report = scope {
+        let server = fork {
+            let ready = sink.share()
+            defer std.sync.Sink.release(move ready)
+            serve_prometheus(port, progress, ready, failed)
+        }
+        defer std.tasks.Task.cancel(move server)
+        let actual = ports.recv_timeout(2_000_000_000) catch {
+            err => fail RunError { message: "Prometheus exporter did not start" }
+        }
+        if actual > 65_535 { fail RunError { message: "could not start Prometheus exporter" } }
+        std.sys.Stdio.eprintln("Prometheus metrics at http://127.0.0.1:$actual/metrics")
+        run_with_display(move scenario, display, progress)?
+    }
+    if failed.load(.Acquire) { fail RunError { message: "Prometheus exporter failed" } }
+    report
+}

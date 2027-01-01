@@ -1,0 +1,121 @@
+namespace bloodload
+
+priv struct AdaptiveState {
+    jobs: std.sync.Channel<u64>
+    warmup: std.sync.Atomic<u64>
+    ready: std.sync.Atomic<u64>
+    released: std.sync.Atomic<u64>
+    failed: std.sync.Atomic<bool>
+    samples: std.sync.Mutex<Vec<Attempt>>
+}
+
+priv fn run_adaptive(
+    scenario: Scenario, targets: Vec<ResolvedTarget>, initial: u64, progress: RunProgress, stream: bool,
+) -> Vec<Attempt>
+    needs { bloodload_curl.CurlSys, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, tls.Tls }
+    fails { RunError } {
+    let ceiling = std.num.max(initial, scenario.max_workers)
+    let state = AdaptiveState {
+        jobs: std.sync.Channel.new<u64>(ceiling),
+        warmup: std.sync.Atomic.new(0u64),
+        ready: std.sync.Atomic.new(0u64),
+        released: std.sync.Atomic.new(0u64),
+        failed: std.sync.Atomic.new(false),
+        samples: std.sync.Mutex.new<Vec<Attempt>>([]),
+    }
+    defer std.sync.Channel.release(move state.jobs)
+    defer { let _ = std.sync.Mutex.into_inner(move state.samples) }
+    scope {
+        let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+        defer {
+            state.jobs.close()
+            Vec.drain_with(move jobs, |move job: std.tasks.Task<(), std.tasks.NoError>| {
+                std.tasks.Task.join_ok(move job)
+            })
+        }
+        for _ in 0..initial {
+            jobs.push_linear(fork { run_adaptive_worker(scenario, targets, state, progress, stream, true) })
+        }
+        while state.ready.load(.Acquire) < initial && !state.failed.load(.Acquire) {
+            std.tasks.sleep(std.time.millis(1)) catch {
+                std.tasks.Cancelled {} => fail RunError { message: "attack interrupted during warmup" },
+            }
+        }
+        if state.failed.load(.Acquire) { fail RunError { message: "worker failed during warmup" } }
+
+        let start = std.sys.Clock.now()
+        progress.start_ns.store(start, .Release)
+        progress.workers.store(initial, .Relaxed)
+        progress.phase.store(3, .Release)
+        let until = if scenario.duration_ns == 0 { std.u64.MAX } else { start + scenario.duration_ns }
+        let next: u64 = 0
+        let submitted: u64 = 0
+        while next < scenario.requests && !state.failed.load(.Acquire) {
+            let now = std.sys.Clock.now()
+            let current = std.num.min(scenario.requests, oldest_slot(scenario, now - start))
+            if current > next {
+                let _ = progress.dropped.fetch_add(current - next, .Relaxed)
+                next = current
+            }
+            if next >= scenario.requests || now >= late_cutoff(until) || halted(progress) { break }
+            let due = start + slot_offset(scenario, next)
+            if now < due {
+                if !pause_until(progress, due) { break }
+                continue
+            }
+            let outstanding = submitted - state.released.load(.Acquire)
+            if outstanding == jobs.len_linear() && jobs.len_linear() < ceiling {
+                jobs.push_linear(fork { run_adaptive_worker(scenario, targets, state, progress, stream, false) })
+                progress.workers.store(jobs.len_linear(), .Relaxed)
+            }
+            if outstanding < jobs.len_linear() {
+                if state.jobs.try_send(next) is .Ok(_) { submitted += 1 }
+                else { fail RunError { message: "could not dispatch arrival" } }
+            } else {
+                let _ = progress.dropped.fetch_add(1, .Relaxed)
+            }
+            next += 1
+        }
+        if next < scenario.requests && !halted(progress) {
+            let _ = progress.dropped.fetch_add(scenario.requests - next, .Relaxed)
+        }
+    }
+    if state.failed.load(.Acquire) { fail RunError { message: "adaptive request worker failed" } }
+    state.samples.with { mut samples => std.mem.take(mut samples) }
+}
+
+priv fn run_adaptive_worker(
+    scenario: Scenario, targets: Vec<ResolvedTarget>, state: AdaptiveState,
+    progress: RunProgress, stream: bool, warm: bool,
+) needs { bloodload_curl.CurlSys, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, tls.Tls } {
+    try {
+        adaptive_worker(scenario, targets, state, progress, stream, warm)?
+    } catch {
+        RunError { .. } => { state.failed.store(true, .Release) },
+    }
+}
+
+priv fn adaptive_worker(
+    scenario: Scenario, targets: Vec<ResolvedTarget>, state: AdaptiveState,
+    progress: RunProgress, stream: bool, warm: bool,
+) needs { bloodload_curl.CurlSys, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, tls.Tls }
+    fails { RunError } {
+    let connection = open_worker_connection(scenario) catch {
+        err => fail RunError { message: "could not open HTTP worker connection" }
+    }
+    defer close_worker_connection(move connection)
+    if warm {
+        loop {
+            let index = state.warmup.fetch_add(1, .Relaxed)
+            if index >= scenario.warmup || halted(progress) { break }
+            let _ = attempt(mut connection, scenario, targets[index % targets.len()], progress.cancel, .None)?
+        }
+        let _ = state.ready.fetch_add(1, .Release)
+    }
+    loop {
+        let index = state.jobs.recv() catch { std.sync.ChannelClosed {} => break }
+        let sample = measured_attempt(mut connection, scenario, targets, index, progress, true, stream)?
+        state.samples.with { mut samples => samples.push(sample) }
+        let _ = state.released.fetch_add(1, .Release)
+    }
+}

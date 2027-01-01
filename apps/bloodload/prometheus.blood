@@ -1,0 +1,65 @@
+namespace bloodload
+
+priv layer PrometheusApp(progress: RunProgress): http.App {
+    fn routes(mut router: http.RouterBuilder) fails { http.RouteConflict } {
+        router.add(.Get, "/metrics", 1)?
+    }
+
+    fn handle(mut request: http.Request) -> http.Response {
+        if http.unmatched_response(request) is .Some(response) { return response }
+        let reply = http.Response.text(200, prometheus_text(progress))
+        reply.content_type = "text/plain; version=0.0.4; charset=utf-8"
+        reply
+    }
+}
+
+priv fn prometheus_text(progress: RunProgress) -> str {
+    let output = ""
+    let started = progress.started.load(.Relaxed)
+    let completed = progress.completed.load(.Acquire)
+    let errors = progress.errors.load(.Relaxed)
+    let active = started - std.num.min(started, completed)
+    metric(mut output, "bloodload_requests_started_total", "Measured requests started.", "counter", started)
+    metric(mut output, "bloodload_requests_completed_total", "Measured requests completed.", "counter", completed)
+    metric(mut output, "bloodload_request_errors_total", "Completed requests with an HTTP failure, timeout, or transport error.", "counter", errors)
+    metric(mut output, "bloodload_request_timeouts_total", "Measured requests that exceeded their deadline.", "counter", progress.timeouts.load(.Relaxed))
+    metric(mut output, "bloodload_arrivals_dropped_total", "Scheduled arrival slots dropped before dispatch.", "counter", progress.dropped.load(.Relaxed))
+    metric(mut output, "bloodload_workers", "Workers allocated to the current run.", "gauge", progress.workers.load(.Relaxed))
+    metric(mut output, "bloodload_requests_in_flight", "Measured requests currently in flight.", "gauge", active)
+
+    let bounds: Vec<str> = ["0.001", "0.005", "0.01", "0.05", "0.25", "+Inf"]
+    output.push("# HELP bloodload_success_latency_seconds Latency of successful measured requests.\n# TYPE bloodload_success_latency_seconds histogram\n")
+    let cumulative: u64 = 0
+    for i in 0..bounds.len() {
+        cumulative += progress.latency_buckets[i].load(.Relaxed)
+        output.push("bloodload_success_latency_seconds_bucket{le=\"${bounds[i]}\"} $cumulative\n")
+    }
+    let sum = progress.latency_sum.load(.Relaxed).to_f64() / 1_000_000_000.0
+    output.push("bloodload_success_latency_seconds_sum $sum\nbloodload_success_latency_seconds_count $cumulative\n")
+    output
+}
+
+priv fn metric(mut output: str, name: str, help: str, kind: str, value: u64) {
+    output.push("# HELP $name $help\n# TYPE $name $kind\n$name $value\n")
+}
+
+priv fn serve_prometheus(port: u64, progress: RunProgress, ready: std.sync.Sink<u64>, failed: std.sync.Atomic<bool>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+    try {
+        let listener = http.listen(port.to_u16())?
+        defer std.sys.Net.close_quiet(move listener)
+        let _ = ready.send(std.sys.Net.local_port(listener)?.to_u64())
+        provide { PrometheusApp(progress) } {
+            http.serve_on(listener, http.ServeOptions { tick_ms: .Some(50), max_conns: 16, drain_ms: 0 },
+                { _ => if std.tasks.scope_cancelled() { .Stop } else { .Continue } })?
+        }
+    } catch {
+        err => {
+            if !std.tasks.scope_cancelled() {
+                failed.store(true, .Release)
+                std.sys.Stdio.eprintln("Prometheus listener failed")
+            }
+            let _ = ready.try_send(65_536u64)
+        },
+    }
+}

@@ -1,0 +1,116 @@
+namespace bloodload
+
+@derive(std.Json)
+priv struct VegetaResult {
+    attack: str = ""
+    seq: u64
+    code: u16
+    timestamp: str
+    latency: u64
+    bytes_out: u64 = 0
+    bytes_in: u64 = 0
+    error: str = ""
+    body: Option<str> = .None
+    method: str = ""
+    url: str = ""
+    headers: Option<Map<str, Vec<str>>> = .None
+}
+
+priv fn import_vegeta(text: str) -> RecordedRun fails { InvalidScenario, std.json.Bad } {
+    let decoded: Vec<VegetaResult> = []
+    let timestamps: Vec<u64> = []
+    let first = std.u64.MAX
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.is_empty() { continue }
+        if decoded.len() >= MAX_ATTEMPTS { fail InvalidScenario { message: "too many Vegeta results" } }
+        let result = std.json.decode<VegetaResult>(line)?
+        let at = std.time.parse_rfc3339(result.timestamp) catch {
+            std.Malformed { .. } => fail InvalidScenario { message: "invalid Vegeta timestamp" }
+        }
+        if at.ns < 0 || result.latency > 3_600_000_000_000 {
+            fail InvalidScenario { message: "Vegeta timestamp or latency is outside the supported range" }
+        }
+        let tick = at.ns.to_u64()
+        first = std.num.min(first, tick)
+        timestamps.push(tick)
+        decoded.push(result)
+    }
+    if decoded.is_empty() { fail InvalidScenario { message: "no Vegeta result records" } }
+    let attempts: Vec<Attempt> = []
+    let samples: Vec<SampleRecord> = []
+    let targets: Map<(str, str), u64> = Map.new()
+    let elapsed: u64 = 0
+    for i in 0..decoded.len() {
+        let item = decoded[i]
+        let key = (item.method.clone(), item.url.clone())
+        let target_index = targets.get_cloned(key) ?? targets.len()
+        targets.insert(move key, target_index)
+        let offset = timestamps[i] - first
+        elapsed = std.num.max(elapsed, offset + item.latency)
+        let error_text = std.text.ascii_lower_str(item.error)
+        let transport_error = item.code == 0 || (is_success(item.code) && !item.error.is_empty())
+        let timed_out = transport_error && (error_text.contains("timeout") || error_text.contains("deadline exceeded"))
+        let status = if transport_error { 0u16 } else { item.code }
+        attempts.push(Attempt { status, timed_out, latency_ns: item.latency, bytes_in: sample_bytes(item.bytes_in) })
+        samples.push(SampleRecord {
+            sequence: i, target_index, start_ns: offset, elapsed_ns: item.latency,
+            status, timed_out, bytes_in: item.bytes_in, bytes_out: item.bytes_out, timestamp: item.timestamp.clone(),
+            method: item.method.clone(), url: item.url.clone(), vegeta: .Some(item.clone()),
+        })
+    }
+    let report = aggregate_report(move attempts, .None, .None, .None, .None)
+    report.scheduled = samples.len()
+    report.elapsed_ns = elapsed
+    for item in decoded { report.bytes_out += item.bytes_out }
+    RecordedRun { samples, report }
+}
+
+priv fn as_vegeta(sample: SampleRecord) -> VegetaResult {
+    if sample.vegeta is .Some(original) { return original.clone() }
+    let timestamp = if sample.timestamp.is_empty() {
+        std.time.format_rfc3339(std.time.Timestamp { ns: std.num.min(sample.start_ns, std.i64.MAX.to_u64()).to_i64() })
+    } else {
+        sample.timestamp.clone()
+    }
+    let error = if sample.timed_out { "request timeout" } else if sample.status == 0 { "transport error" } else { "" }
+    VegetaResult {
+        attack: "bloodload", seq: sample.sequence, code: sample.status,
+        timestamp, latency: sample.elapsed_ns, bytes_in: sample.bytes_in, bytes_out: sample.bytes_out, error, method: sample.method.clone(), url: sample.url.clone(),
+    }
+}
+
+priv fn decode_vegeta_file(path: str) -> str needs { std.sys.Process } fails { InvalidScenario } {
+    if path == "-" { fail InvalidScenario { message: "Vegeta CSV and Gob input require a file path" } }
+    run_vegeta_codec("json", path, .Capture)?
+}
+
+priv fn export_vegeta_file(samples: Vec<SampleRecord>, format: str)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process }
+    fails { InvalidScenario, std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("bloodload-vegeta")?
+    defer tmp.close_quiet()
+    let path = tmp.join("results.json")?
+    let output = std.bytes.Bytes.new()
+    for sample in samples {
+        output.push_str(std.json.encode(as_vegeta(sample)))
+        output.push_byte('\n')
+    }
+    std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move output))?
+    let _ = run_vegeta_codec(format, path, .Inherit)?
+}
+
+priv fn run_vegeta_codec(format: str, path: str, output: std.sys.Stream) -> str
+    needs { std.sys.Process } fails { InvalidScenario } {
+    let cmd = std.sys.command("vegeta")
+    cmd.args = ["encode", "-to", format.clone(), "--", path.clone()]
+    cmd.stdout = output.clone()
+    cmd.timeout_ns = 60_000_000_000
+    let result = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { .. } => fail InvalidScenario { message: "Vegeta codec is unavailable or failed to start" }
+    }
+    if !(result.status is .Code { code: 0 }) {
+        fail InvalidScenario { message: "Vegeta could not convert the result file" }
+    }
+    result.stdout
+}

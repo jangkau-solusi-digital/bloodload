@@ -1,0 +1,143 @@
+namespace bloodload
+
+@derive(Copy)
+priv struct Display {
+    json: bool
+    stream: bool
+    color: bool
+    ascii: bool
+    progress: u8
+}
+
+priv fn display_options(report: str, color: str, progress: str, ascii: bool) -> Display
+    needs { std.sys.Stdio, std.sys.Env } fails { InvalidScenario } {
+    let json = match report {
+        "text" => false,
+        "json" | "ndjson" => true,
+        _ => fail InvalidScenario { message: "report must be text, json, or ndjson" },
+    }
+    let terminal = (std.sys.Env.var("TERM") ?? "") != "dumb"
+    let colored = match color {
+        "auto" => terminal && std.sys.Stdio.is_tty(1),
+        "always" => true,
+        "never" => false,
+        _ => fail InvalidScenario { message: "color must be auto, always, or never" },
+    }
+    let progress_mode: u8 = match progress {
+        "auto" => if !json && terminal && std.sys.Stdio.is_tty(2) { 2 } else { 0 },
+        "plain" => 1,
+        "never" => 0,
+        _ => fail InvalidScenario { message: "progress must be auto, plain, or never" },
+    }
+    Display {
+        json, stream: report == "ndjson", color: !json && colored && std.sys.Env.var("NO_COLOR").is_none(),
+        ascii: ascii || !std.sys.Stdio.is_tty(1), progress: progress_mode,
+    }
+}
+
+priv struct RunProgress {
+    phase: std.sync.Atomic<u64>
+    start_ns: std.sync.Atomic<u64>
+    started: std.sync.Atomic<u64>
+    completed: std.sync.Atomic<u64>
+    errors: std.sync.Atomic<u64>
+    workers: std.sync.Atomic<u64>
+    workers_peak: std.sync.Atomic<u64>
+    dropped: std.sync.Atomic<u64>
+    metrics_enabled: bool
+    timeouts: std.sync.Atomic<u64>
+    latency_sum: std.sync.Atomic<u64>
+    latency_buckets: Vec<std.sync.Atomic<u64>>
+    output: std.sync.Mutex<()>
+    stopped_ns: std.sync.Atomic<u64>
+    cancel: std.tasks.CancelSource
+    bytes_out: std.sync.Atomic<u64>
+}
+
+priv fn new_progress(metrics_enabled: bool = false) -> RunProgress {
+    let buckets: Vec<std.sync.Atomic<u64>> = []
+    if metrics_enabled {
+        for _ in 0..6 { buckets.push(std.sync.Atomic.new(0u64)) }
+    }
+    RunProgress {
+        phase: std.sync.Atomic.new(0u64),
+        start_ns: std.sync.Atomic.new(0u64),
+        started: std.sync.Atomic.new(0u64),
+        completed: std.sync.Atomic.new(0u64),
+        errors: std.sync.Atomic.new(0u64),
+        workers: std.sync.Atomic.new(0u64),
+        workers_peak: std.sync.Atomic.new(0u64),
+        dropped: std.sync.Atomic.new(0u64),
+        metrics_enabled,
+        timeouts: std.sync.Atomic.new(0u64),
+        latency_sum: std.sync.Atomic.new(0u64),
+        latency_buckets: buckets,
+        output: std.sync.Mutex.new(()),
+        stopped_ns: std.sync.Atomic.new(0u64),
+        cancel: std.tasks.CancelSource.new(),
+        bytes_out: std.sync.Atomic.new(0u64),
+    }
+}
+
+priv fn progress_loop(progress: RunProgress, requests: u64, duration_ns: u64, ramp: Ramp, mode: u8)
+    needs { std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } {
+    loop {
+        let phase = progress.phase.load(.Acquire)
+        let line = match phase {
+            0 => "bloodload | resolving target",
+            1 => "bloodload | running setup",
+            2 => "bloodload | warming up",
+            _ => progress_line(progress, requests, duration_ns, ramp, mode == 2),
+        }
+        if mode == 2 {
+            std.sys.Stdio.write_err_bytes_no_sigpipe("\r\x1b[2K$line") ?? ()
+        } else {
+            std.sys.Stdio.eprintln(line)
+        }
+        std.tasks.sleep(std.time.millis(if mode == 2 { 125 } else { 1000 })) catch {
+            std.tasks.Cancelled {} => return,
+        }
+    }
+}
+
+priv fn progress_line(progress: RunProgress, requests: u64, duration_ns: u64, ramp: Ramp, bar: bool) -> str needs { std.sys.Clock } {
+    let done = progress.completed.load(.Relaxed)
+    let started = progress.started.load(.Relaxed)
+    let elapsed = std.sys.Clock.now() - progress.start_ns.load(.Relaxed)
+    let rate = done * 1_000_000_000 / std.num.max(elapsed, 1_000_000)
+    let active = started - std.num.min(done, started)
+    let errors = progress.errors.load(.Relaxed)
+    let draining = progress.stopped_ns.load(.Relaxed) > 0 || if duration_ns == 0 { started >= requests } else { elapsed >= duration_ns }
+    let phase = if draining { "drain" } else { "run" }
+    let count = if duration_ns == 0 { "$done/${requests}" } else { "$done" }
+    let workers = progress.workers.load(.Relaxed)
+    let details = "$phase | $count done | $active/$workers active | $rate/s | $errors errors"
+    if !ramp.stages.is_empty() && !draining {
+        let stage = time_stage(ramp.stages, elapsed) + 1
+        details.push(" | stage $stage/${ramp.stages.len()} at ${stage_level(ramp.stages, elapsed)} ${ramp.unit}")
+    }
+    if !bar { return details }
+    let width = if duration_ns == 0 {
+        std.num.min(done, requests) * 12 / requests
+    } else {
+        std.num.min(elapsed, duration_ns) * 12 / duration_ns
+    }
+    "[${std.text.repeat("=", width)}${std.text.repeat(".", 12 - width)}] $details"
+}
+
+priv fn is_success(status: u16) -> bool {
+    status >= 200 && status < 300
+}
+
+priv fn record_completion(progress: RunProgress, sample: Attempt) {
+    if !is_success(sample.status) { let _ = progress.errors.fetch_add(1, .Relaxed) }
+    if progress.metrics_enabled {
+        if sample.timed_out { let _ = progress.timeouts.fetch_add(1, .Relaxed) }
+        if is_success(sample.status) {
+            let _ = progress.latency_sum.fetch_add(sample.latency_ns, .Relaxed)
+            let bucket = latency_bucket(std.num.max(sample.latency_ns, 1) - 1)
+            let _ = progress.latency_buckets[bucket].fetch_add(1, .Relaxed)
+        }
+    }
+    let _ = progress.completed.fetch_add(1, .Release)
+}

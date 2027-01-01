@@ -1,0 +1,319 @@
+namespace bloodload
+
+@derive(cli.Command)
+@cli.Command(name: "bloodload attack", about: "Run an HTTP load test directly from the command line")
+priv struct AttackArgs {
+    @cli.Command(positional: true)
+    url: Option<str> = .None
+    @cli.Command(help: "Read HTTP targets from a file, or - for stdin")
+    targets: Option<str> = .None
+    @cli.Command(help: "Target file format: http or json")
+    format: str = "http"
+    @cli.Command(short: "n", help: "Measured request count (default 200)")
+    requests: Option<u64> = .None
+    @cli.Command(short: "z", help: "Measurement duration, such as 30s or 1m")
+    duration: Option<str> = .None
+    @cli.Command(short: "c", help: "Concurrent workers, 1 to 240 (default 10, or 1 with --worker-stage)")
+    concurrency: Option<u64> = .None
+    @cli.Command(help: "Grow from concurrency to this worker ceiling in a fixed-rate attack")
+    max_workers: Option<u64> = .None
+    @cli.Command(help: "Expose Prometheus metrics on this loopback port (0 picks a free port)")
+    prometheus_port: Option<u64> = .None
+    @cli.Command(short: "q", help: "Maximum requests per second per worker")
+    rate: Option<u64> = .None
+    @cli.Command(help: "Schedule this many requests across all workers, per second or per unit such as 50/1m")
+    arrival_rate: Option<str> = .None
+    @cli.Command(help: "Ramp the arrival rate, as DURATION:RATE such as 30s:200, repeatable")
+    rate_stage: Vec<str> = []
+    @cli.Command(help: "Ramp the worker count, as DURATION:WORKERS such as 30s:20, repeatable")
+    worker_stage: Vec<str> = []
+    @cli.Command(short: "m", help: "HTTP request method")
+    method: str = "GET"
+    @cli.Command(short: "A", help: "Set the Accept header")
+    accept: Option<str> = .None
+    @cli.Command(short: "T", help: "Set the Content-Type header")
+    content_type: Option<str> = .None
+    @cli.Command(short: "H", help: "Request header in 'Name: value' form, repeatable")
+    header: Vec<str> = []
+    @cli.Command(short: "d", help: "Literal request body")
+    body: Option<str> = .None
+    @cli.Command(short: "D", help: "Read the request body as bytes from a file")
+    body_file: Option<str> = .None
+    @cli.Command(short: "a", help: "Basic auth in USER:PASSWORD form")
+    basic_auth: Option<str> = .None
+    @cli.Command(short: "t", help: "Whole-request timeout, such as 250ms or 20s")
+    timeout: str = "20s"
+    @cli.Command(help: "Unmeasured warmup request count")
+    warmup: u64 = 0
+    @cli.Command(help: "Open a new connection for each request")
+    no_keepalive: bool = false
+    @cli.Command(help: "Use libcurl with HTTP/2 negotiation")
+    http2: bool = false
+    @cli.Command(help: "Use libcurl with cleartext HTTP/2 prior knowledge")
+    h2c: bool = false
+    @cli.Command(help: "HTTP or HTTPS proxy URL")
+    proxy: Option<str> = .None
+    @cli.Command(help: "CA bundle for HTTPS")
+    cacert: Option<str> = .None
+    @cli.Command(help: "Client certificate for HTTPS")
+    cert: Option<str> = .None
+    @cli.Command(help: "Client certificate private key")
+    key: Option<str> = .None
+    @cli.Command(help: "Override a host:port:address mapping, repeatable")
+    resolve: Vec<str> = []
+    @cli.Command(help: "Connect through a Unix domain socket")
+    unix_socket: Option<str> = .None
+    @cli.Command(help: "Skip HTTPS certificate verification")
+    insecure: bool = false
+    @cli.Command(help: "Override the Host header")
+    host: Option<str> = .None
+    @cli.Command(help: "Connect elsewhere for a target, as HOST:PORT:CONNECT_HOST:PORT, repeatable")
+    connect_to: Vec<str> = []
+    @cli.Command(help: "Local IP address to send from")
+    local_address: Option<str> = .None
+    @cli.Command(help: "Header for the proxy in 'Name: value' form, repeatable")
+    proxy_header: Vec<str> = []
+    @cli.Command(help: "Maximum redirects to follow for GET and HEAD")
+    redirects: u64 = 0
+    @cli.Command(help: "Request compressed responses and decompress them")
+    compressed: bool = false
+    @cli.Command(help: "p95 latency budget in milliseconds")
+    p95_ms: Option<u64> = .None
+    @cli.Command(help: "Error-rate budget in basis points (500 is 5%)")
+    error_basis_points: Option<u64> = .None
+    @cli.Command(help: "Report format: text, json, or ndjson")
+    report: str = "text"
+    @cli.Command(help: "Progress output: auto, plain, or never")
+    progress: str = "auto"
+    @cli.Command(help: "Color: auto, always, or never")
+    color: str = "auto"
+    @cli.Command(help: "Use ASCII chart glyphs")
+    ascii: bool = false
+}
+
+priv struct RequestTarget {
+    host: str
+    request: http.ClientRequest
+}
+
+priv fn direct_scenario(args: AttackArgs) -> Scenario needs { std.sys.Fs, std.sys.Stdio }
+    fails { InvalidScenario, std.sys.IoError, std.Malformed } {
+    let specs: Vec<TargetSpec> = match (args.url, args.targets) {
+        (.Some(url), .None) => [TargetSpec { url: url.clone(), method: args.method.clone() }],
+        (.None, .Some(path)) => {
+            let input = read_cli_input(path)?
+            match args.format {
+                "http" => parse_target_lines(input)?,
+                "json" => parse_json_targets(input)?,
+                _ => fail InvalidScenario { message: "target format must be http or json" },
+            }
+        },
+        _ => fail InvalidScenario { message: "choose a URL or --targets" },
+    }
+    let primary = specs[0].clone()
+    let deadline_ms = parse_cli_time(args.timeout)?
+    let body: Option<http.ClientBody> = match (args.body, args.body_file) {
+        (.Some(_), .Some(_)) => fail InvalidScenario { message: "choose --body or --body-file" },
+        (.Some(body), .None) => .Some(http.ClientBody.Text { data: body.clone() }),
+        (.None, .Some(path)) => .Some(http.ClientBody.Bytes { data: std.sys.Fs.read(path)? }),
+        (.None, .None) => .None,
+    }
+    let first = direct_target(args, primary, body, deadline_ms)?
+    let extras: Vec<RequestTarget> = []
+    for i in 1..specs.len() {
+        extras.push(direct_target(args, specs[i], body, deadline_ms)?)
+    }
+    let all_targets: Vec<RequestTarget> = [first.clone()]
+    for target in extras { all_targets.push(target.clone()) }
+    let transport = select_transport(bloodload_curl.Config {
+        http2: args.http2, h2c: args.h2c, proxy: args.proxy.clone(), cacert: args.cacert.clone(),
+        cert: args.cert.clone(), key: args.key.clone(), resolve: args.resolve.clone(),
+        unix_socket: args.unix_socket.clone(), redirects: args.redirects, compressed: args.compressed,
+        keep_alive: !args.no_keepalive, insecure: args.insecure, host: args.host.clone(),
+        connect_to: args.connect_to.clone(), local_address: args.local_address.clone(),
+        proxy_headers: args.proxy_header.clone(),
+    }, all_targets, [])?
+    let (arrival_rate, arrival_period_ms) = parse_cli_rate(args.arrival_rate)?
+    if args.duration.is_some() && args.requests.is_some() {
+        fail InvalidScenario { message: "choose --requests or --duration" }
+    }
+    let ramped = !args.rate_stage.is_empty() || !args.worker_stage.is_empty()
+    if ramped && (args.duration.is_some() || args.requests.is_some()) {
+        fail InvalidScenario { message: "stages set the duration; remove --requests and --duration" }
+    }
+    if !args.rate_stage.is_empty() && !args.worker_stage.is_empty() {
+        fail InvalidScenario { message: "choose --rate-stage or --worker-stage" }
+    }
+    if !args.worker_stage.is_empty() && args.arrival_rate.is_some() {
+        fail InvalidScenario { message: "choose --worker-stage or --arrival-rate" }
+    }
+    let concurrency = args.concurrency ?? if args.worker_stage.is_empty() { 10 } else { 1 }
+    let _ = bounded_number("concurrency", concurrency, 1, MAX_WORKERS)?
+    let rate_stages = parse_cli_stages(args.rate_stage, arrival_rate, 100_000)?
+    let worker_stages = parse_cli_stages(args.worker_stage, concurrency, MAX_WORKERS)?
+    let timed_ms = match args.duration {
+        .Some(value) => parse_cli_time(value)?,
+        .None => 0u64,
+    }
+    let duration_ms = timed_ms + stages_duration_ms(rate_stages) + stages_duration_ms(worker_stages)
+    if (arrival_rate > 0 || !rate_stages.is_empty()) && args.rate.is_some() {
+        fail InvalidScenario { message: "--rate cannot be combined with an arrival rate" }
+    }
+    if arrival_period_ms != 1000 && !rate_stages.is_empty() {
+        fail InvalidScenario { message: "--rate-stage needs a starting --arrival-rate per second" }
+    }
+    let requests = if ramped {
+        staged_requests(rate_stages)?
+    } else if duration_ms == 0 {
+        args.requests ?? 200
+    } else if arrival_rate > 0 {
+        (duration_ms * arrival_rate + arrival_period_ms - 1) / arrival_period_ms
+    } else {
+        MAX_ATTEMPTS
+    }
+    let _ = bounded_number("requests", requests, 1, MAX_ATTEMPTS)?
+    let max_workers = args.max_workers ?? 0
+    if args.max_workers.is_some() {
+        if arrival_rate == 0 && rate_stages.is_empty() {
+            fail InvalidScenario { message: "--max-workers requires --arrival-rate or --rate-stage" }
+        }
+        let _ = bounded_number("max-workers", max_workers, concurrency, MAX_WORKERS)?
+    }
+    if args.prometheus_port is .Some(port) { let _ = bounded_number("prometheus-port", port, 0, 65_535)? }
+    let _ = bounded_number("warmup", args.warmup, 0, MAX_ATTEMPTS)?
+    if args.rate is .Some(rate) { let _ = bounded_number("rate", rate, 1, 100_000)? }
+    if args.p95_ms is .Some(ms) { let _ = bounded_number("p95-ms", ms, 1, 3_600_000)? }
+    if args.error_basis_points is .Some(points) {
+        let _ = bounded_number("error-basis-points", points, 0, 10_000)?
+    }
+    Scenario {
+        url: primary.url.clone(), host: first.host, requests, concurrency, rate_stages, worker_stages,
+        max_workers, prometheus_port: args.prometheus_port,
+        warmup: args.warmup, deadline_ms, duration_ns: duration_ms * 1_000_000, arrival_rate,
+        arrival_period_ns: arrival_period_ms * 1_000_000,
+        rate_per_worker: args.rate ?? 0, keep_alive: !args.no_keepalive,
+        p50_ms: .None, p95_ms: args.p95_ms, p99_ms: .None,
+        error_basis_points: args.error_basis_points, extra_targets: extras,
+        request: first.request, curl: transport, ordinal_header: "", setup: [],
+    }
+}
+
+priv fn direct_target(args: AttackArgs, spec: TargetSpec, body: Option<http.ClientBody>, deadline_ms: u64)
+    -> RequestTarget fails { InvalidScenario } {
+    let target = http.parse_url(spec.url) catch {
+        err => fail InvalidScenario { message: "target must be an HTTP or HTTPS URL" }
+    }
+    let method = match spec.method {
+        "GET" => http.Method.Get,
+        "HEAD" => http.Method.Head,
+        "POST" => http.Method.Post,
+        "PUT" => http.Method.Put,
+        "PATCH" => http.Method.Patch,
+        "DELETE" => http.Method.Delete,
+        "OPTIONS" => http.Method.Options,
+        _ => fail InvalidScenario { message: "unsupported HTTP method" },
+    }
+    let request = http.ClientRequest.new(method, spec.url)
+    let target_body = if spec.body is .Some(bytes) { Option.Some(http.ClientBody.Bytes { data: bytes.clone() }) } else { body.clone() }
+    if target_body is .Some(payload) {
+        if method is .Get || method is .Head {
+            fail InvalidScenario { message: "GET and HEAD do not accept a request body" }
+        }
+        match payload {
+            .Text { data } => { request = request.with_text_body(data) },
+            .Bytes { data } => { request = request.with_bytes_body(data.clone()) },
+            _ => (),
+        }
+    }
+    if args.accept is .Some(value) { request = add_header(move request, "Accept", value)? }
+    if args.content_type is .Some(value) { request = add_header(move request, "Content-Type", value)? }
+    for header in args.header {
+        let colon = header.find(":") catch {
+            std.NotFound {} => fail InvalidScenario { message: "headers must use 'Name: value' format" }
+        }
+        request = add_header(move request, header[0..colon].trim(), header[colon + 1..header.len()].trim())?
+    }
+    if args.basic_auth is .Some(credentials) {
+        if !credentials.contains(":") || credentials.starts_with(":") {
+            fail InvalidScenario { message: "basic auth must use USER:PASSWORD format" }
+        }
+        if request.headers.contains("Authorization") {
+            fail InvalidScenario { message: "choose --basic-auth or an Authorization header" }
+        }
+        request = add_header(move request, "Authorization", "Basic ${std.enc.base64_str(credentials, .Standard)}")?
+    }
+    let overrides: Set<str> = Set.new()
+    for (name, value) in spec.headers {
+        validate_request_header(name)?
+        let normalized = std.text.ascii_lower_str(name)
+        if overrides.contains(normalized) {
+            request = request.with_added_header(name, value) catch {
+                err => fail InvalidScenario { message: "invalid target header: $name" }
+            }
+        } else {
+            overrides.insert(normalized)
+            request = add_header(move request, name, value)?
+        }
+    }
+    RequestTarget { host: target.host, request: with_deadline(move request, deadline_ms) }
+}
+
+priv fn parse_cli_stages(specs: Vec<str>, start: u64, limit: u64) -> Vec<Stage> fails { InvalidScenario } {
+    if specs.is_empty() { return [] }
+    let steps: Vec<(u64, u64)> = []
+    for spec in specs {
+        let parts = spec.split(":")
+        if parts.len() != 2 { fail InvalidScenario { message: "stages must use DURATION:TARGET, such as 30s:200" } }
+        let duration_ms = if parts[0] == "0" || parts[0] == "0s" { 0 } else { parse_cli_time(parts[0])? }
+        let target = std.num.parse_u64(parts[1]) catch {
+            err => fail InvalidScenario { message: "stage targets must be whole numbers" }
+        }
+        steps.push((duration_ms, target))
+    }
+    build_stages(start, steps, limit)?
+}
+
+/// Returns the count and its time unit in milliseconds. An absent rate is zero per second.
+priv fn parse_cli_rate(text: Option<str>) -> (u64, u64) fails { InvalidScenario } {
+    let .Some(spec) = text else { return (0, 1000) }
+    let parts = spec.split("/")
+    if parts.len() > 2 { fail InvalidScenario { message: "rates must look like 50 or 50/1m" } }
+    let rate = std.num.parse_u64(parts[0]) catch {
+        err => fail InvalidScenario { message: "rates must look like 50 or 50/1m" }
+    }
+    let period_ms = if parts.len() == 1 { 1000 } else {
+        match parts[1] {
+            "ms" => 1,
+            "s" => 1000,
+            "m" => 60_000,
+            unit => parse_cli_time(unit)?,
+        }
+    }
+    let _ = bounded_number("rate unit in milliseconds", period_ms, 1, 60_000)?
+    let _ = bounded_number("arrival-rate per second", rate * 1000 / period_ms, 0, 100_000)?
+    (bounded_number("arrival-rate", rate, 1, 6_000_000)?, period_ms)
+}
+
+priv fn parse_cli_time(text: str) -> u64 fails { InvalidScenario } {
+    let (suffix, scale): (u64, u64) = if text.ends_with("ms") {
+        (2, 1)
+    } else if text.ends_with("s") {
+        (1, 1000)
+    } else if text.ends_with("m") {
+        (1, 60_000)
+    } else {
+        (0, 1000)
+    }
+    let n = std.num.parse_u64(text[0..text.len() - suffix]) catch {
+        err => fail InvalidScenario { message: "time must use whole milliseconds, seconds, or minutes" }
+    }
+    let _ = bounded_number("time", n, 1, 3_600_000 / scale)?
+    n * scale
+}
+
+priv fn bounded_number(name: str, value: u64, min: u64, max: u64) -> u64 fails { InvalidScenario } {
+    if value < min || value > max {
+        fail InvalidScenario { message: "$name must be between $min and $max" }
+    }
+    value
+}

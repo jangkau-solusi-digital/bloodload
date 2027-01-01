@@ -1,0 +1,285 @@
+namespace bloodload
+
+@derive(std.Json, Copy)
+priv struct StatusCount {
+    status: u16
+    count: u64
+}
+
+@derive(std.Json)
+priv struct StageReport {
+    duration_ms: u64
+    from: u64
+    target: u64
+    scheduled: u64
+    dropped: u64
+    attempts: u64
+    errors: u64
+    p50_ns: Option<u64>
+    p95_ns: Option<u64>
+    p99_ns: Option<u64>
+}
+
+@derive(std.Json)
+priv struct Report {
+    schema_version: u64 = 1
+    elapsed_ns: u64 = 0
+    scheduled: u64 = 0
+    workers_peak: u64 = 0
+    dropped: u64 = 0
+    attempts: u64
+    successes: u64
+    errors: u64
+    timeouts: u64
+    transport_errors: u64
+    statuses: Vec<StatusCount>
+    latency_samples: u64
+    p50_ns: Option<u64>
+    p50_limit_ns: Option<u64>
+    p50_passed: Option<bool>
+    p95_ns: Option<u64>
+    p95_limit_ns: Option<u64>
+    p95_passed: Option<bool>
+    p99_ns: Option<u64>
+    p99_limit_ns: Option<u64>
+    p99_passed: Option<bool>
+    error_rate_percent: f64
+    error_limit_basis_points: Option<u64>
+    error_rate_passed: Option<bool>
+    latency_buckets: Vec<u64>
+    bytes_in: u64 = 0
+    bytes_out: u64 = 0
+    interrupted: bool = false
+    stage_unit: Option<str> = .None
+    stages: Vec<StageReport> = []
+    passed: bool
+}
+
+priv fn make_report(scenario: Scenario, move attempts: Vec<Attempt>, slots: u64) -> Report {
+    let ramp = scenario_ramp(scenario)
+    let stages = stage_reports(ramp.stages, !scenario.rate_stages.is_empty(), attempts, slots)
+    let report = aggregate_report(move attempts, scenario.p50_ms, scenario.p95_ms, scenario.p99_ms, scenario.error_basis_points)
+    if !stages.is_empty() {
+        report.stage_unit = .Some(ramp.unit)
+        report.stages = stages
+    }
+    report
+}
+
+priv fn stage_reports(stages: Vec<Stage>, scheduled_slots: bool, attempts: Vec<Attempt>, slots: u64) -> Vec<StageReport> {
+    let counts: Vec<u64> = Vec.filled(stages.len(), 0u64)
+    let latencies: Vec<Vec<u64>> = []
+    for _ in stages { latencies.push([]) }
+    if !stages.is_empty() {
+        for sample in attempts {
+            let stage = sample.stage.to_u64()
+            counts[stage] += 1
+            if is_success(sample.status) { latencies[stage].push(sample.latency_ns) }
+        }
+    }
+    let reports: Vec<StageReport> = []
+    for i in 0..stages.len() {
+        let metrics = bloodload_core.summarize(counts[i], std.mem.take(mut latencies[i]))
+        let scheduled = if scheduled_slots {
+            std.num.min(slots_through(stages, i + 1), slots) - std.num.min(slots_through(stages, i), slots)
+        } else { counts[i] }
+        reports.push(StageReport {
+            duration_ms: stages[i].duration_ms, from: stages[i].from, target: stages[i].target,
+            scheduled, dropped: scheduled - counts[i], attempts: counts[i], errors: metrics.errors,
+            p50_ns: metrics.p50_ns, p95_ns: metrics.p95_ns, p99_ns: metrics.p99_ns,
+        })
+    }
+    reports
+}
+
+priv fn aggregate_report(move attempts: Vec<Attempt>, p50_ms: Option<u64>, p95_ms: Option<u64>,
+    p99_ms: Option<u64>, error_basis_points: Option<u64>) -> Report {
+    let latencies: Vec<u64> = []
+    let latency_buckets: Vec<u64> = Vec.filled(6, 0u64)
+    let timeouts: u64 = 0
+    let transport_errors: u64 = 0
+    let status_counts: Map<u16, u64> = Map.new()
+    let bytes_in: u64 = 0
+    for sample in attempts {
+        bytes_in += sample.bytes_in.to_u64()
+        if sample.timed_out {
+            timeouts += 1
+        } else if sample.status == 0 {
+            transport_errors += 1
+        } else {
+            let previous = status_counts.get_cloned(sample.status) ?? 0
+            status_counts.insert(sample.status, previous + 1)
+            if is_success(sample.status) {
+                latencies.push(sample.latency_ns)
+                let bucket = latency_bucket(sample.latency_ns)
+                latency_buckets[bucket] += 1
+            }
+        }
+    }
+    let statuses: Vec<StatusCount> = []
+    let codes = status_counts.keys_view().to_vec()
+    codes.sort()
+    for status in codes {
+        statuses.push(StatusCount { status, count: status_counts.get_cloned(status) ?? 0 })
+    }
+    let successes = latencies.len()
+    let metrics = bloodload_core.summarize(attempts.len(), move latencies)
+    let p50_limit_ns = to_ns(p50_ms)
+    let p99_limit_ns = to_ns(p99_ms)
+    let p50_passed = optional_verdict(metrics.p50_ns, p50_limit_ns)
+    let p99_passed = optional_verdict(metrics.p99_ns, p99_limit_ns)
+    let p95_limit_ns = to_ns(p95_ms)
+    let p95_passed = optional_verdict(metrics.p95_ns, p95_limit_ns)
+    let error_rate_passed: Option<bool> = match error_basis_points {
+        .Some(limit) => .Some(metrics.errors * 10_000 <= metrics.attempts * limit),
+        .None => .None,
+    }
+    Report {
+        attempts: metrics.attempts,
+        successes,
+        errors: metrics.errors,
+        timeouts,
+        transport_errors,
+        statuses,
+        latency_samples: successes,
+        p50_ns: metrics.p50_ns,
+        p50_limit_ns,
+        p50_passed,
+        p95_ns: metrics.p95_ns,
+        p95_limit_ns,
+        p95_passed,
+        p99_ns: metrics.p99_ns,
+        p99_limit_ns,
+        p99_passed,
+        error_rate_percent: metrics.errors.to_f64() * 100.0 / std.num.max(metrics.attempts, 1).to_f64(),
+        error_limit_basis_points: error_basis_points,
+        error_rate_passed,
+        latency_buckets,
+        bytes_in,
+        passed: (p50_passed ?? true) && (p95_passed ?? true) &&
+            (p99_passed ?? true) && (error_rate_passed ?? true),
+    }
+}
+
+priv fn summarize_report(report: Report, display: Display, bars: str = "") -> str {
+    let title = if display.color { "\x1b[1;31mbloodload\x1b[0m" } else { "bloodload" }
+    let output = "$title\n${report.attempts} requests, ${report.successes} successful, ${report.errors} errors\n"
+    let elapsed = milliseconds(report.elapsed_ns)
+    let rate = report.attempts * 1_000_000_000 / std.num.max(report.elapsed_ns, 1)
+    output.push("$elapsed ms elapsed | $rate req/s | ${report.error_rate_percent}% errors\n")
+    output.push("${byte_size(report.bytes_in)} received | ${byte_size(report.bytes_out)} sent\n")
+    if report.interrupted { output.push("Stopped early by Ctrl+C or SIGTERM\n") }
+    if report.workers_peak > 0 {
+        output.push("${report.scheduled} scheduled | ${report.dropped} dropped | ${report.workers_peak} peak workers\n")
+    }
+    output.push("\nLatency (successful requests)\n")
+    output.push("  p50 ${latency_value(report.p50_ns)}   p95 ${latency_value(report.p95_ns)}   p99 ${latency_value(report.p99_ns)}\n")
+    output.push(if bars.is_empty() { histogram(report.latency_buckets, display.ascii) } else { bars.clone() })
+    if !report.stages.is_empty() { output.push(stage_lines(report.stages, report.stage_unit ?? "")) }
+    output.push("\nResponses\n")
+    for entry in report.statuses {
+        output.push("  HTTP ${entry.status}   ${entry.count}\n")
+    }
+    output.push("  Timeouts   ${report.timeouts}\n  Transport  ${report.transport_errors}\n")
+    if report.p95_limit_ns.is_some() || report.p50_limit_ns.is_some() ||
+        report.p99_limit_ns.is_some() || report.error_limit_basis_points.is_some() {
+        output.push("\nBudgets\n")
+    }
+    if report.p50_limit_ns is .Some(cap) {
+        output.push(latency_line("p50", report.p50_ns, cap, report.p50_passed ?? false, report.latency_samples, display.color))
+    }
+    if report.p95_limit_ns is .Some(cap) {
+        output.push(latency_line("p95", report.p95_ns, cap, report.p95_passed ?? false, report.latency_samples, display.color))
+    }
+    if report.p99_limit_ns is .Some(cap) {
+        output.push(latency_line("p99", report.p99_ns, cap, report.p99_passed ?? false, report.latency_samples, display.color))
+    }
+    if report.error_limit_basis_points is .Some(points) {
+        let verdict = budget_verdict(report.error_rate_passed ?? false, display.color)
+        let limit = points.to_f64() / 100.0
+        output.push("$verdict error rate: ${report.error_rate_percent}% (limit $limit%, ${report.errors}/${report.attempts})\n")
+    }
+    output
+}
+
+priv fn stage_lines(stages: Vec<StageReport>, unit: str) -> str {
+    let output = "\nStages\n"
+    for i in 0..stages.len() {
+        let stage = stages[i].clone()
+        if stage.duration_ms == 0 {
+            output.push("  ${i + 1}  jump to ${stage.target} $unit\n")
+            continue
+        }
+        let dropped = if stage.dropped > 0 { " | ${stage.dropped} dropped" } else { "" }
+        output.push("  ${i + 1}  ${stage.from} to ${stage.target} $unit over ${stage.duration_ms.to_f64() / 1000.0} s | ${stage.attempts} requests | p95 ${latency_value(stage.p95_ns)} | ${stage.errors} errors$dropped\n")
+    }
+    output
+}
+
+priv fn latency_bucket(ns: u64) -> u64 {
+    if ns < 1_000_000 { return 0 }
+    if ns < 5_000_000 { return 1 }
+    if ns < 10_000_000 { return 2 }
+    if ns < 50_000_000 { return 3 }
+    if ns < 250_000_000 { return 4 }
+    5
+}
+
+priv fn histogram(counts: Vec<u64>, ascii: bool) -> str {
+    let labels: Vec<str> = ["    <1 ms", "   1-5 ms", "  5-10 ms", " 10-50 ms", "50-250 ms", " >=250 ms"]
+    let maximum: u64 = 1
+    for n in counts { maximum = std.num.max(maximum, n) }
+    let glyph = if ascii { "#" } else { "█" }
+    let output = ""
+    for i in 0..counts.len() {
+        let n = counts[i]
+        let width = (n * 24 + maximum - 1) / maximum
+        let bar = std.text.repeat(glyph, width)
+        output.push("  ${labels[i]} | $bar $n\n")
+    }
+    output
+}
+
+priv fn byte_size(bytes: u64) -> str {
+    if bytes < 1024 { return "$bytes B" }
+    let units: Vec<str> = ["KiB", "MiB", "GiB", "TiB"]
+    let value = bytes.to_f64() / 1024.0
+    let unit: u64 = 0
+    while value >= 1024.0 && unit < 3 {
+        value /= 1024.0
+        unit += 1
+    }
+    "${std.f64.round(value * 10.0) / 10.0} ${units[unit]}"
+}
+
+priv fn milliseconds(ns: u64) -> str {
+    let rounded = ns / 1_000 + if ns % 1_000 >= 500 { 1 } else { 0 }
+    let decimal = rounded % 1_000
+    let padding = if decimal < 10 { "00" } else if decimal < 100 { "0" } else { "" }
+    "${rounded / 1_000}.$padding$decimal"
+}
+
+priv fn latency_value(latency: Option<u64>) -> str {
+    if latency is .Some(ns) { return "${milliseconds(ns)} ms" }
+    "unavailable"
+}
+
+priv fn budget_verdict(passed: bool, color: bool) -> str {
+    if passed { return if color { "\x1b[32mPASS\x1b[0m" } else { "PASS" } }
+    if color { "\x1b[31mFAIL\x1b[0m" } else { "FAIL" }
+}
+
+priv fn to_ns(ms: Option<u64>) -> Option<u64> {
+    if ms is .Some(value) { return .Some(value * 1_000_000) }
+    .None
+}
+
+priv fn optional_verdict(observed: Option<u64>, limit: Option<u64>) -> Option<bool> {
+    let .Some(cap) = limit else { return .None }
+    let .Some(actual) = observed else { return .Some(false) }
+    .Some(actual <= cap)
+}
+
+priv fn latency_line(label: str, latency: Option<u64>, limit_ns: u64, passed: bool, samples: u64, color: bool) -> str {
+    "${budget_verdict(passed, color)} $label: ${latency_value(latency)} (limit ${limit_ns / 1_000_000} ms, $samples samples)\n"
+}

@@ -1,0 +1,23 @@
+namespace bloodload
+
+test "arrival offsets and current slots agree at fractional intervals" {
+    assert arrival_offset(1, 3, 1_000_000_000) == 333_333_333
+    assert latest_arrival(333_333_332, 3, 1_000_000_000) == 0
+    assert latest_arrival(333_333_333, 3, 1_000_000_000) == 1
+    assert latest_arrival(999_999_999, 3, 1_000_000_000) == 2
+}
+
+test "a rate per minute spaces arrivals across the minute" {
+    assert arrival_offset(1, 50, 60_000_000_000) == 1_200_000_000
+    assert latest_arrival(1_199_999_999, 50, 60_000_000_000) == 0
+    assert latest_arrival(1_200_000_000, 50, 60_000_000_000) == 1
+}
+
+test "a late slot stays open for 10 ms or until the next one is due" {
+    let fast = parse_scenario("${VALID_SCENARIO}\narrival_rate = 1000")?
+    assert oldest_slot(fast, 5_000_000) == 0
+    assert oldest_slot(fast, 30_000_000) == 21
+    let slow = parse_scenario("${VALID_SCENARIO}\narrival_rate = 10")?
+    assert oldest_slot(slow, 199_999_999) == 1
+    assert oldest_slot(slow, 250_000_000) == 2
+}

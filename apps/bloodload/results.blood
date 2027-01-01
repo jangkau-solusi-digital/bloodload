@@ -1,0 +1,155 @@
+namespace bloodload
+
+@derive(std.Json)
+priv struct SampleRecord {
+    kind: str = "result"
+    sequence: u64
+    target_index: u64
+    start_ns: u64
+    elapsed_ns: u64
+    status: u16
+    timed_out: bool
+    bytes_in: u64 = 0
+    bytes_out: u64 = 0
+    timestamp: str = ""
+    method: str = ""
+    url: str = ""
+    vegeta: Option<VegetaResult> = .None
+}
+
+@derive(std.Json)
+priv struct SummaryRecord {
+    kind: str = "summary"
+    report: Report
+}
+
+priv fn write_sample(output: std.sync.Mutex<()>, sample: SampleRecord)
+    needs { std.sys.Stdio } fails { RunError } {
+    let line = "${std.json.encode(sample)}\n"
+    let written = output.with { mut _ => (try std.sys.Stdio.write_out_no_sigpipe(line)).is_ok() }
+    if !written { fail RunError { message: "could not write result stream" } }
+}
+
+priv fn write_stream_summary(report: Report) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let line = "${std.json.encode(SummaryRecord { report: report.clone() })}\n"
+    std.sys.Stdio.write_out_no_sigpipe(line)?
+}
+
+@derive(cli.Command)
+@cli.Command(name: "bloodload report", about: "Summarize Bloodload or Vegeta results")
+priv struct ReportArgs {
+    @cli.Command(positional: true, help: "Result file (default stdin)")
+    input: Option<str> = .None
+    @cli.Command(help: "Input format: ndjson, vegeta-json, vegeta-csv, or vegeta-gob")
+    from_format: str = "ndjson"
+    @cli.Command(help: "Report format: text, json, or hdr")
+    report: str = "text"
+    @cli.Command(help: "Histogram bounds for the text report, such as 0,1ms,10ms")
+    buckets: Option<str> = .None
+    @cli.Command(help: "Use ASCII chart glyphs")
+    ascii: bool = false
+}
+
+@derive(cli.Command)
+@cli.Command(name: "bloodload encode", about: "Convert Bloodload and Vegeta result formats")
+priv struct EncodeArgs {
+    @cli.Command(positional: true, help: "Result file (default stdin)")
+    input: Option<str> = .None
+    @cli.Command(help: "Input format: ndjson, vegeta-json, vegeta-csv, or vegeta-gob")
+    from_format: str = "ndjson"
+    @cli.Command(help: "Output format: csv, ndjson, vegeta-json, vegeta-csv, or vegeta-gob")
+    to: str = "csv"
+}
+
+@derive(cli.Command)
+@cli.Command(name: "bloodload plot", about: "Write a standalone HTML report from a result stream")
+priv struct PlotArgs {
+    @cli.Command(positional: true, help: "Result file (default stdin)")
+    input: Option<str> = .None
+    @cli.Command(help: "Input format: ndjson, vegeta-json, vegeta-csv, or vegeta-gob")
+    from_format: str = "ndjson"
+    @cli.Command(help: "Page title")
+    title: str = "Latency over time"
+}
+
+priv struct RecordedRun {
+    samples: Vec<SampleRecord>
+    report: Report
+}
+
+priv fn read_recorded_run(path: str, format: str) -> RecordedRun needs { std.sys.Fs, std.sys.Stdio, std.sys.Process }
+    fails { InvalidScenario, std.sys.IoError, std.Malformed } {
+    try {
+        match format {
+            "ndjson" => parse_recorded_run(read_cli_input(path)?)?,
+            "vegeta-json" => import_vegeta(read_cli_input(path)?)?,
+            "vegeta-gob" | "vegeta-csv" => import_vegeta(decode_vegeta_file(path)?)?,
+            _ => fail InvalidScenario { message: "unsupported input result format" },
+        }
+    } catch {
+        std.json.Bad { .. } => fail InvalidScenario { message: "invalid NDJSON result stream" },
+        err => fail err
+    }
+}
+
+priv fn parse_recorded_run(text: str) -> RecordedRun fails { InvalidScenario, std.json.Bad } {
+    let samples: Vec<SampleRecord> = []
+    let summary: Option<Report> = .None
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.is_empty() { continue }
+        if summary.is_some() {
+            fail InvalidScenario { message: "result records after final summary" }
+        }
+        match std.json.Cursor.new(line).field("kind")?.as_str()? {
+            "result" => {
+                if samples.len() >= MAX_ATTEMPTS {
+                    fail InvalidScenario { message: "result stream exceeds the request limit" }
+                }
+                let record = std.json.decode<SampleRecord>(line)?
+                samples.push(record)
+            },
+            "summary" => { summary = .Some(std.json.decode<SummaryRecord>(line)?.report) },
+            _ => fail InvalidScenario { message: "unknown result record kind" },
+        }
+    }
+    let .Some(report) = summary else {
+        fail InvalidScenario { message: "result stream has no final summary" }
+    }
+    if report.schema_version != 1 || report.attempts != samples.len() ||
+        report.scheduled > MAX_ATTEMPTS || report.scheduled < report.attempts ||
+        report.dropped != report.scheduled - report.attempts || report.latency_buckets.len() != 6 {
+        fail InvalidScenario { message: "result summary does not match the stream" }
+    }
+    for count in report.latency_buckets {
+        if count > report.attempts { fail InvalidScenario { message: "invalid latency bucket count" } }
+    }
+    RecordedRun { samples, report }
+}
+
+priv fn encode_results(path: str, format: str, mode: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env }
+    fails { InvalidScenario, std.sys.IoError, std.Malformed } {
+    let recorded = read_recorded_run(path, format)?
+    if mode == "vegeta-gob" || mode == "vegeta-csv" {
+        export_vegeta_file(recorded.samples, if mode == "vegeta-gob" { "gob" } else { "csv" })?
+        return
+    }
+    if mode != "csv" && mode != "ndjson" && mode != "vegeta-json" {
+        fail InvalidScenario { message: "unsupported output result format" }
+    }
+    if mode == "csv" {
+        std.sys.Stdio.write_out_no_sigpipe("sequence,target_index,start_ns,elapsed_ns,status,timed_out\n")?
+    }
+    for sample in recorded.samples {
+        let line = if mode == "csv" {
+            "${sample.sequence},${sample.target_index},${sample.start_ns},${sample.elapsed_ns},${sample.status},${sample.timed_out}"
+        } else if mode == "vegeta-json" {
+            std.json.encode(as_vegeta(sample))
+        } else {
+            std.json.encode(sample)
+        }
+        std.sys.Stdio.write_out_no_sigpipe("$line\n")?
+    }
+    if mode == "ndjson" { write_stream_summary(recorded.report)? }
+}
+

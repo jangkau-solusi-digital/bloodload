@@ -1,0 +1,275 @@
+namespace bloodload
+
+priv const MAX_ATTEMPTS: u64 = 10_000_000
+priv const MAX_WORKERS: u64 = 240
+
+priv struct Scenario {
+    url: str
+    host: str
+    requests: u64
+    concurrency: u64
+    max_workers: u64 = 0
+    prometheus_port: Option<u64> = .None
+    warmup: u64
+    deadline_ms: u64
+    duration_ns: u64 = 0
+    rate_per_worker: u64 = 0
+    arrival_rate: u64 = 0
+    arrival_period_ns: u64 = 1_000_000_000
+    rate_stages: Vec<Stage> = []
+    worker_stages: Vec<Stage> = []
+    extra_targets: Vec<RequestTarget> = []
+    keep_alive: bool = true
+    curl: Option<bloodload_curl.Config> = .None
+    p50_ms: Option<u64>
+    p95_ms: Option<u64>
+    p99_ms: Option<u64>
+    error_basis_points: Option<u64>
+    request: http.ClientRequest
+    ordinal_header: str
+    setup: Vec<SetupStep>
+}
+
+@derive(std.Show)
+priv struct InvalidScenario {
+    message: str
+}
+
+priv fn parse_scenario(text: str) -> Scenario fails { InvalidScenario } {
+    let parsed = toml.parse(text) catch {
+        err => fail InvalidScenario { message: std.text.show(err) }
+    }
+    let .Table { entries } = parsed else {
+        fail InvalidScenario { message: "expected a scenario table" }
+    }
+    for entry in entries {
+        match entry.key {
+            "url" | "method" | "requests" | "concurrency" | "arrival_rate" | "max_workers" | "warmup" | "deadline_ms" |
+            "p50_ms" | "p95_ms" | "p99_ms" | "error_basis_points" | "headers" | "body" | "ordinal_header" | "setup" | "stages" | "transport" => (),
+            key => fail InvalidScenario { message: "unknown field: $key" },
+        }
+    }
+    let url = scenario_string(entries, "url", "")?
+    let target = parse_http_target(url)?
+    let method = scenario_string(entries, "method", "GET")?
+    let body = scenario_string(entries, "body", "")?
+    let concurrency = scenario_number(entries, "concurrency", 0, 1, MAX_WORKERS.to_i64())?
+    let arrival_rate = scenario_number(entries, "arrival_rate", 0, 0, 100_000)?
+    let (rate_stages, worker_stages) = parse_stages(scenario_value(entries, "stages"), arrival_rate, concurrency)?
+    let duration_ns = stages_duration_ms(if rate_stages.is_empty() { worker_stages } else { rate_stages }) * 1_000_000
+    let requests = if duration_ns == 0 {
+        scenario_number(entries, "requests", 0, 1, MAX_ATTEMPTS.to_i64())?
+    } else if scenario_value(entries, "requests").is_some() {
+        fail InvalidScenario { message: "choose requests or stages" }
+    } else {
+        staged_requests(rate_stages)?
+    }
+    if !worker_stages.is_empty() && arrival_rate > 0 {
+        fail InvalidScenario { message: "worker stages cannot be combined with arrival_rate" }
+    }
+    let max_workers = if scenario_value(entries, "max_workers").is_some() {
+        if arrival_rate == 0 && rate_stages.is_empty() { fail InvalidScenario { message: "max_workers requires arrival_rate or rate stages" } }
+        scenario_number(entries, "max_workers", 0, concurrency.to_i64(), MAX_WORKERS.to_i64())?
+    } else { 0u64 }
+    let warmup = scenario_number(entries, "warmup", 0, 0, MAX_ATTEMPTS.to_i64())?
+    let deadline_ms = scenario_number(entries, "deadline_ms", 0, 1, 3_600_000)?
+    let p50_ms = optional_budget(entries, "p50_ms")?
+    let p99_ms = optional_budget(entries, "p99_ms")?
+    let p95_ms = scenario_number(entries, "p95_ms", 0, 1, 3_600_000)?
+    let error_basis_points = scenario_number(entries, "error_basis_points", -1, 0, 10_000)?
+    let ordinal_header = scenario_string(entries, "ordinal_header", "")?
+    let request = match method {
+        "GET" => {
+            if scenario_value(entries, "body").is_some() {
+                fail InvalidScenario { message: "body requires POST" }
+            }
+            http.ClientRequest.get(url)
+        },
+        "POST" => http.ClientRequest.post(url).with_text_body(body),
+        _ => fail InvalidScenario { message: "method must be GET or POST" },
+    }
+    if scenario_value(entries, "headers") is .Some(value) {
+        let .Table { entries: headers } = value else {
+            fail InvalidScenario { message: "headers must be a table of strings" }
+        }
+        for header in headers {
+            let .Str { v } = header.value else {
+                fail InvalidScenario { message: "header values must be strings" }
+            }
+            if std.text.ascii_lower_str(ordinal_header) == std.text.ascii_lower_str(header.key) {
+                fail InvalidScenario { message: "ordinal_header duplicates a request header" }
+            }
+            request = add_header(move request, header.key, v)?
+        }
+    }
+    if !ordinal_header.is_empty() {
+        let _ = add_header(request.clone(), ordinal_header, "0")?
+    }
+    request = with_deadline(move request, deadline_ms)
+    let setup = parse_setup(scenario_value(entries, "setup"), target, ordinal_header)?
+    let transport = parse_transport(scenario_value(entries, "transport"))?
+    let curl = select_transport(transport, [RequestTarget { host: target.host.clone(), request: request.clone() }], setup)?
+    Scenario {
+        url, host: target.host, keep_alive: transport.keep_alive, curl, requests, concurrency, duration_ns, arrival_rate, rate_stages, worker_stages, max_workers, warmup, deadline_ms, p50_ms, p95_ms: .Some(p95_ms), p99_ms,
+        error_basis_points: .Some(error_basis_points), request, ordinal_header,
+        setup,
+    }
+}
+
+priv fn parse_transport(value: Option<toml.Value>) -> bloodload_curl.Config fails { InvalidScenario } {
+    let .Some(config) = value else { return bloodload_curl.Config {} }
+    let .Table { entries } = config else { fail InvalidScenario { message: "transport must be a table" } }
+    for entry in entries {
+        match entry.key {
+            "http2" | "h2c" | "proxy" | "proxy_headers" | "cacert" | "cert" | "key" | "insecure" | "host" |
+            "resolve" | "connect_to" | "local_address" | "unix_socket" | "redirects" | "compressed" | "keep_alive" => (),
+            key => fail InvalidScenario { message: "unknown transport field: $key" },
+        }
+    }
+    bloodload_curl.Config {
+        http2: scenario_flag(entries, "http2", false)?,
+        h2c: scenario_flag(entries, "h2c", false)?,
+        proxy: optional_string(entries, "proxy")?,
+        proxy_headers: string_list(entries, "proxy_headers")?,
+        cacert: optional_string(entries, "cacert")?,
+        cert: optional_string(entries, "cert")?,
+        key: optional_string(entries, "key")?,
+        insecure: scenario_flag(entries, "insecure", false)?,
+        host: optional_string(entries, "host")?,
+        resolve: string_list(entries, "resolve")?,
+        connect_to: string_list(entries, "connect_to")?,
+        local_address: optional_string(entries, "local_address")?,
+        unix_socket: optional_string(entries, "unix_socket")?,
+        redirects: scenario_number(entries, "redirects", 0, 0, 20)?,
+        compressed: scenario_flag(entries, "compressed", false)?,
+        keep_alive: scenario_flag(entries, "keep_alive", true)?,
+    }
+}
+
+priv fn scenario_flag(entries: Vec<toml.Entry>, key: str, fallback: bool) -> bool fails { InvalidScenario } {
+    match scenario_value(entries, key) {
+        .None => fallback,
+        .Some(.Bool { v }) => v,
+        _ => fail InvalidScenario { message: "$key must be a boolean" },
+    }
+}
+
+priv fn optional_string(entries: Vec<toml.Entry>, key: str) -> Option<str> fails { InvalidScenario } {
+    if scenario_value(entries, key).is_none() { return .None }
+    .Some(scenario_string(entries, key, "")?)
+}
+
+priv fn string_list(entries: Vec<toml.Entry>, key: str) -> Vec<str> fails { InvalidScenario } {
+    let .Some(value) = scenario_value(entries, key) else { return [] }
+    let .Array { items } = value else { fail InvalidScenario { message: "$key must be an array of strings" } }
+    let texts: Vec<str> = []
+    for item in items {
+        let .Str { v } = item else { fail InvalidScenario { message: "$key must be an array of strings" } }
+        texts.push(v.clone())
+    }
+    texts
+}
+
+/// Returns rate stages and worker stages. At most one of them has entries.
+priv fn parse_stages(value: Option<toml.Value>, start_rate: u64, start_workers: u64) -> (Vec<Stage>, Vec<Stage>)
+    fails { InvalidScenario } {
+    let .Some(config) = value else { return ([], []) }
+    let .Array { items } = config else {
+        fail InvalidScenario { message: "stages must be an array of tables" }
+    }
+    let rates: Vec<(u64, u64)> = []
+    let workers: Vec<(u64, u64)> = []
+    for item in items {
+        let .Table { entries } = item else { fail InvalidScenario { message: "stages entries must be tables" } }
+        for entry in entries {
+            match entry.key {
+                "duration_ms" | "arrival_rate" | "workers" => (),
+                key => fail InvalidScenario { message: "unknown stage field: $key" },
+            }
+        }
+        let duration_ms = scenario_number(entries, "duration_ms", -1, 0, 3_600_000)?
+        if scenario_value(entries, "arrival_rate").is_some() {
+            rates.push((duration_ms, scenario_number(entries, "arrival_rate", 0, 0, 100_000)?))
+        }
+        if scenario_value(entries, "workers").is_some() {
+            workers.push((duration_ms, scenario_number(entries, "workers", 0, 0, MAX_WORKERS.to_i64())?))
+        }
+    }
+    if rates.len() == items.len() && workers.is_empty() && !rates.is_empty() {
+        return (build_stages(start_rate, rates, 100_000)?, [])
+    }
+    if workers.len() == items.len() && rates.is_empty() && !workers.is_empty() {
+        return ([], build_stages(start_workers, workers, MAX_WORKERS)?)
+    }
+    fail InvalidScenario { message: "every stage needs arrival_rate, or every stage needs workers" }
+}
+
+/// The slot count for rate stages, or the storage limit for worker stages.
+priv fn staged_requests(rate_stages: Vec<Stage>) -> u64 fails { InvalidScenario } {
+    if rate_stages.is_empty() { return MAX_ATTEMPTS }
+    bounded_number("scheduled requests", slots_through(rate_stages, rate_stages.len()), 1, MAX_ATTEMPTS)?
+}
+
+priv fn add_header(move request: http.ClientRequest, name: str, value: str) -> http.ClientRequest
+    fails { InvalidScenario } {
+    validate_request_header(name)?
+    request.with_header(name, value) catch {
+        err => fail InvalidScenario { message: "invalid request header: $name" }
+    }
+}
+
+priv fn validate_request_header(name: str) fails { InvalidScenario } {
+    match std.text.ascii_lower_str(name) {
+        "host" | "connection" | "content-length" | "transfer-encoding" | "expect" |
+        "upgrade" | "trailer" | "te" | "proxy-connection" =>
+            fail InvalidScenario { message: "header is managed by the transport: $name" },
+        _ => (),
+    }
+}
+
+priv fn scenario_value(entries: Vec<toml.Entry>, key: str) -> Option<toml.Value> {
+    for entry in entries {
+        if entry.key == key { return .Some(entry.value.clone()) }
+    }
+    .None
+}
+
+priv fn scenario_string(entries: Vec<toml.Entry>, key: str, fallback: str) -> str
+    fails { InvalidScenario } {
+    match scenario_value(entries, key) {
+        .Some(.Str { v }) => v,
+        .None => fallback.clone(),
+        _ => fail InvalidScenario { message: "$key must be a string" },
+    }
+}
+
+priv fn scenario_number(entries: Vec<toml.Entry>, key: str, fallback: i64, min: i64, max: i64) -> u64
+    fails { InvalidScenario } {
+    let number = match scenario_value(entries, key) {
+        .Some(.Int { v }) => v,
+        .None => fallback,
+        _ => fail InvalidScenario { message: "$key must be an integer" },
+    }
+    if number < min || number > max {
+        fail InvalidScenario { message: "$key must be between $min and $max" }
+    }
+    number.to_u64()
+}
+
+priv fn optional_budget(entries: Vec<toml.Entry>, key: str) -> Option<u64>
+    fails { InvalidScenario } {
+    if scenario_value(entries, key).is_none() { return .None }
+    .Some(scenario_number(entries, key, 0, 1, 3_600_000)?)
+}
+
+priv fn parse_http_target(url: str) -> http.Url fails { InvalidScenario } {
+    http.parse_url(url) catch {
+        err => fail InvalidScenario { message: "url must be an HTTP or HTTPS URL" }
+    }
+}
+
+priv fn with_deadline(move request: http.ClientRequest, deadline_ms: u64) -> http.ClientRequest {
+    request.with_timeout(http.ClientTimeout {
+        connect_ms: 0, headers_ms: 0, idle_ms: 0, total_ms: deadline_ms,
+    })
+}

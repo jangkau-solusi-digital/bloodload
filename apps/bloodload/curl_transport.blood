@@ -1,0 +1,70 @@
+namespace bloodload
+
+/// Returns the libcurl configuration, or none when the native transport can serve every target.
+priv fn select_transport(config: bloodload_curl.Config, targets: Vec<RequestTarget>, setup: Vec<SetupStep>)
+    -> Option<bloodload_curl.Config> fails { InvalidScenario } {
+    let secure_target = false
+    let urls: Vec<str> = []
+    for target in targets { urls.push(target.request.url.clone()) }
+    for step in setup { urls.push(step.request.url.clone()) }
+    for url in urls {
+        if (try http.parse_url(url)) is .Ok(parsed) && parsed.scheme is .Https { secure_target = true }
+    }
+    let native = !secure_target && !config.http2 && !config.h2c && !config.insecure && !config.compressed &&
+        config.proxy.is_none() && config.cacert.is_none() && config.cert.is_none() && config.key.is_none() &&
+        config.unix_socket.is_none() && config.host.is_none() && config.local_address.is_none() &&
+        config.resolve.is_empty() && config.connect_to.is_empty() && config.proxy_headers.is_empty() &&
+        config.redirects == 0
+    if native { return .None }
+    if config.http2 && config.h2c { fail InvalidScenario { message: "choose http2 or h2c" } }
+    if config.h2c && secure_target { fail InvalidScenario { message: "h2c requires HTTP targets" } }
+    if config.key.is_some() && config.cert.is_none() { fail InvalidScenario { message: "key requires cert" } }
+    if config.insecure && config.cacert.is_some() { fail InvalidScenario { message: "choose insecure or cacert" } }
+    if config.proxy.is_some() && config.unix_socket.is_some() {
+        fail InvalidScenario { message: "choose a proxy or a Unix socket" }
+    }
+    if !config.proxy_headers.is_empty() && config.proxy.is_none() {
+        fail InvalidScenario { message: "proxy headers require a proxy" }
+    }
+    for header in config.proxy_headers {
+        if !header.contains(":") || header.contains("\r") || header.contains("\n") {
+            fail InvalidScenario { message: "proxy headers must use 'Name: value' format" }
+        }
+    }
+    if config.host is .Some(host) {
+        if host.is_empty() || host.contains("\r") || host.contains("\n") || host.contains(" ") {
+            fail InvalidScenario { message: "host must be a host name with an optional port" }
+        }
+    }
+    let _ = bounded_number("redirects", config.redirects, 0, 20)?
+    if config.redirects > 0 {
+        if config.cert.is_some() { fail InvalidScenario { message: "redirects cannot be combined with client certificates" } }
+        if config.host.is_some() { fail InvalidScenario { message: "redirects cannot be combined with a custom host" } }
+        for target in targets {
+            if !(target.request.method is .Get || target.request.method is .Head) ||
+                !target.request.headers.is_empty() {
+                fail InvalidScenario { message: "redirects require GET or HEAD without custom headers" }
+            }
+        }
+    }
+    .Some(config.clone())
+}
+
+priv fn curl_attempt(
+    mut client: bloodload_curl.Client, config: bloodload_curl.Config, request: http.ClientRequest,
+    deadline_ms: u64, cancel: std.tasks.CancelSource,
+) -> Attempt
+    needs { bloodload_curl.CurlSys, std.sys.Clock }
+    fails { RunError } {
+    let started = std.sys.Clock.now()
+    let reply = try {
+        client.send(config, request, deadline_ms, cancel)?
+    } catch {
+        bloodload_curl.TimedOut {} => return Attempt { timed_out: true },
+        bloodload_curl.TransferFailed {} => return Attempt {},
+        bloodload_curl.Cancelled {} => fail RunError { message: "HTTP worker interrupted or failed" },
+        bloodload_curl.Unsupported {} =>
+            fail RunError { message: "the installed libcurl does not support the selected transport options" },
+    }
+    Attempt { status: reply.status, latency_ns: std.sys.Clock.now() - started, bytes_in: sample_bytes(reply.body_bytes) }
+}

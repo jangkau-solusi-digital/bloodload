@@ -1,0 +1,23 @@
+namespace bloodload
+
+test "buckets accept Vegeta syntax and add a zero bound" {
+    assert parse_buckets("[0,1ms,10ms]")? == [0, 1_000_000, 10_000_000]
+    assert parse_buckets("500us, 1s")? == [0, 500_000, 1_000_000_000]
+}
+
+test "buckets reject unordered bounds and missing units" {
+    assert (try parse_buckets("10ms,1ms")) is .Err
+    assert (try parse_buckets("0,5")) is .Err
+    assert (try parse_buckets("")) is .Err
+}
+
+test "a latency on a bound counts in the bucket above it" {
+    let text = bucket_histogram([999_999, 1_000_000, 9_000_000], [0, 1_000_000], true)
+    assert text.contains(" | ######## 1 (33.33%)")
+    assert text.contains(" | ################ 2 (66.67%)")
+}
+
+test "the HDR plot ends at the maximum" {
+    let text = hdr_plot([1_000_000, 2_000_000, 3_000_000, 4_000_000])
+    assert text.ends_with("4.000  1.0  4  inf\n")
+}
