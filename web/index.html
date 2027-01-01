@@ -9,6 +9,7 @@
   <title>Bloodload | HTTP load testing for your terminal and your CI</title>
   <link rel="stylesheet" href="style.css">
   <script src="benchmarks.js" defer></script>
+  <script src="snippets.js" defer></script>
 </head>
 <body>
   <main class="page">
@@ -37,10 +38,9 @@
     <section aria-labelledby="use-title">
       <h2 id="use-title">One command, then an answer</h2>
       <p>Send a fixed number of requests, run for a set time, hold an exact request rate, or ramp up until something gives.</p>
-      <figure class="terminal">
-        <figcaption>terminal</figcaption>
-        <pre tabindex="0"><code><span class="prompt">$</span> bloodload attack -n 10000 -c 16 http://127.0.0.1:8080/healthz
-bloodload
+      <figure class="terminal" aria-label="Example load test and output">
+        <pre tabindex="0"><code data-language="shell">bloodload attack -n 10000 -c 16 http://127.0.0.1:8080/healthz</code></pre>
+        <pre class="terminal-output" tabindex="0"><samp>bloodload
 10000 requests, 10000 successful, 0 errors
 175.535 ms elapsed | 56968 req/s | 0.0% errors
 29.3 KiB received | 0 B sent
@@ -58,21 +58,19 @@ Latency (successful requests)
 Responses
   HTTP 200   10000
   Timeouts   0
-  Transport  0</code></pre>
+  Transport  0</samp></pre>
       </figure>
     </section>
     <section aria-labelledby="budget-title">
       <h2 id="budget-title">Fail the pull request, not the release</h2>
       <p>Keep a latency or error budget next to your code. Bloodload exits 1 when a change breaks it. Here the test server fails one request in ten on purpose.</p>
-      <figure class="terminal">
-        <figcaption>pull request check</figcaption>
-        <pre tabindex="0"><code><span class="prompt">$</span> bloodload run examples/seeded-failure.toml
-100 requests, 90 successful, 10 errors
+      <figure class="terminal" aria-label="Example CI budget check and output">
+        <pre tabindex="0"><code data-language="shell">bloodload run examples/seeded-failure.toml</code></pre>
+        <pre class="terminal-output" tabindex="0"><samp>100 requests, 90 successful, 10 errors
 ...
-PASS p95: 5.285 ms (limit 1000 ms, 90 samples)
+<span class="token-command">PASS</span> p95: 5.285 ms (limit 1000 ms, 90 samples)
 <strong>FAIL</strong> error rate: 10.0% (limit 5.0%, 10/100)
-<span class="prompt">$</span> echo $?
-1</code></pre>
+Exit status: 1</samp></pre>
       </figure>
       <p><a href="https://github.com/jangkau-solusi-digital/bloodload/blob/main/examples/pull-request.yml">Copy the GitHub Actions workflow</a></p>
     </section>
@@ -99,16 +97,34 @@ PASS p95: 5.285 ms (limit 1000 ms, 90 samples)
     <section id="install" aria-labelledby="install-title">
       <h2 id="install-title">Install</h2>
       <p>The script checks the download's SHA-256 checksum and puts two binaries in <code>~/.local/bin</code>. It supports Linux on x86-64. Linux on arm64 and macOS on Apple silicon are experimental.</p>
-      <pre tabindex="0"><code>curl -fsSLo install-bloodload.sh https://raw.githubusercontent.com/jangkau-solusi-digital/bloodload/main/install.sh
+      <pre tabindex="0"><code data-language="shell">curl -fsSLo install-bloodload.sh \
+  https://raw.githubusercontent.com/jangkau-solusi-digital/bloodload/main/install.sh
 bash install-bloodload.sh</code></pre>
       <p>Start the bundled test server, then send it traffic from a second terminal.</p>
-      <pre tabindex="0"><code>bloodload-fixture --port 8080</code></pre>
-      <pre tabindex="0"><code>bloodload attack -n 10000 -c 16 http://127.0.0.1:8080/healthz</code></pre>
+      <pre tabindex="0"><code data-language="shell">bloodload-fixture --port 8080</code></pre>
+      <pre tabindex="0"><code data-language="shell">bloodload attack -n 10000 -c 16 http://127.0.0.1:8080/healthz</code></pre>
       <p><a href="docs.html">Set a CI budget and save a report</a></p>
     </section>
-    <footer>
-      <a href="https://github.com/jangkau-solusi-digital/bloodload/blob/main/docs/comparison.md">Coming from hey or Vegeta</a>
-      <a href="https://github.com/jangkau-solusi-digital/bloodload/blob/main/LICENSE">MIT license</a>
+    <footer class="site-footer">
+      <div class="footer-content">
+        <div>
+          <p class="footer-credit">Built by <a href="https://jangkau.online/">Jangkau Solusi Digital</a></p>
+          <nav class="footer-org" aria-label="Jangkau links">
+            <a href="https://www.linkedin.com/company/jangkau-solusi-digital/">LinkedIn</a>
+            <a href="https://github.com/jangkau-solusi-digital">GitHub</a>
+          </nav>
+        </div>
+        <nav aria-label="Bloodload links">
+          <a href="https://github.com/jangkau-solusi-digital/bloodload/blob/main/docs/comparison.md">Migration guide</a>
+          <a href="https://github.com/jangkau-solusi-digital/bloodload/blob/main/docs/README.md">CLI reference</a>
+          <a href="https://github.com/jangkau-solusi-digital/bloodload/blob/main/LICENSE">MIT license</a>
+        </nav>
+      </div>
+      <pre class="ascii-wordmark" aria-hidden="true">####  #      ###   ###  ####   #      ###   ###  ####
+#   # #     #   # #   # #   #  #     #   # #   # #   #
+####  #     #   # #   # #   #  #     #   # ##### #   #
+#   # #     #   # #   # #   #  #     #   # #   # #   #
+####  #####  ###   ###  ####   #####  ###  #   # ####</pre>
     </footer>
   </main>
   <div id="tooltip" role="status" hidden></div>
