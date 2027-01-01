@@ -1,0 +1,153 @@
+namespace bloodload_http
+
+priv fn receive_request(peer: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    let request = std.bytes.Bytes.new()
+    let complete = false
+    while !complete && request.len() < 4096 {
+        if std.sys.Net.recv_upto(peer, mut request, 4096 - request.len())? == 0 { break }
+        if (try request.to_str()) is .Ok(text) { complete = text.ends_with("\r\n\r\n") }
+    }
+    assert complete
+}
+
+priv fn reply_ok(peer: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    receive_request(peer)?
+    std.sys.Net.send(peer, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")?
+}
+
+priv fn send_partial_body(peer: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    receive_request(peer)?
+    std.sys.Net.send(peer, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\no")?
+}
+
+priv fn expect_closed(peer: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    let pending = std.bytes.Bytes.new()
+    assert std.sys.Net.recv(peer, mut pending)? == 0
+}
+
+priv fn serve_probe(ready: std.sync.Sink<u16>, cancel: std.tasks.CancelSource) needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = http.listen(0)?
+    defer std.sys.Net.close_quiet(move listener)
+    assert (ready.send(std.sys.Net.local_port(listener)?) is .Ok)
+    {
+        let peer = std.sys.Net.accept(listener)?
+        defer std.sys.Net.close_quiet(move peer)
+        reply_ok(peer)?
+        reply_ok(peer)?
+        send_partial_body(peer)?
+        expect_closed(peer)?
+    }
+    {
+        let peer = std.sys.Net.accept(listener)?
+        defer std.sys.Net.close_quiet(move peer)
+        send_partial_body(peer)?
+        cancel.cancel()
+        expect_closed(peer)?
+    }
+    {
+        let peer = std.sys.Net.accept(listener)?
+        defer std.sys.Net.close_quiet(move peer)
+        reply_ok(peer)?
+        receive_request(peer)?
+    }
+}
+
+@timeout(ms: 8000)
+test "reuses sockets, recovers after deadlines and cancellation, and never replays a dropped request" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live, tls.Disabled, std.tasks.PoolTasks } {
+        let ports = std.sync.Channel.new<u16>(1)
+        defer std.sync.Channel.release(move ports)
+        let ready = ports.sink()
+        defer std.sync.Sink.release(move ready)
+        let addresses: Vec<str> = ["127.0.0.1"]
+        let cancel = std.tasks.CancelSource.new()
+        defer cancel.close()
+        scope {
+            let server = fork {
+                let local_ready = ready.share()
+                defer std.sync.Sink.release(move local_ready)
+                let source = cancel.share()
+                defer source.close()
+                serve_probe(local_ready, source)?
+            }
+            errdefer std.tasks.Task.cancel(move server)
+            let port = ports.recv_timeout(2_000_000_000)?
+            let url = "http://127.0.0.1:$port/healthz"
+            let connection = open_connection()?
+            defer connection.shutdown()
+            let running = std.tasks.CancelSource.new()
+            defer running.close()
+            for _ in 0..2 {
+                let (status, _, _) = send_once(mut connection, http.ClientRequest.get(url), addresses, running)?
+                assert status == 200
+            }
+            assert connection.dials() == 1
+            assert connection.reuses() == 1
+
+            let deadline_request = http.ClientRequest.get(url).with_timeout(http.ClientTimeout { total_ms: 300 })
+            let timed_out = try {
+                let _ = send_once(mut connection, move deadline_request, addresses, running)?
+                false
+            } catch {
+                http.ClientError.Request { kind: http.RequestError.Timeout { phase: .Total }, .. } => true
+                err => fail err
+            }
+            assert timed_out
+            assert connection.active_count() == 0
+            assert connection.open_body_count() == 0
+
+            let cancelled = try {
+                let _ = send_once(mut connection, http.ClientRequest.get(url), addresses, cancel)?
+                false
+            } catch {
+                RequestCancelled {} => true
+                err => fail err
+            }
+            assert cancelled
+            assert connection.active_count() == 0
+            assert connection.open_body_count() == 0
+
+            let (status, _, _) = send_once(mut connection, http.ClientRequest.get(url), addresses, running)?
+                assert status == 200
+            assert connection.dials() == 3
+            let dropped = try {
+                let _ = send_once(mut connection, http.ClientRequest.get(url), addresses, running)?
+                false
+            } catch {
+                http.ClientError.Request { .. } => true
+                err => fail err
+            }
+            assert dropped
+            assert connection.dials() == 3
+            assert (std.tasks.Task.join(move server) is .Ok)
+        }
+    }
+}
+
+test "the total deadline can expire before TCP connects" {
+    provide { tls.Disabled, std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sim.SimRandom } {
+        let listener = http.listen(0)?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        std.sim.NetCtrl.set_faults(std.sim.NetFaults { base_delay_ns: 5_000_000_000 })
+        let connection = open_connection()?
+        defer connection.shutdown()
+        let cancel = std.tasks.CancelSource.new()
+        defer cancel.close()
+
+        let request = http.ClientRequest.get("http://127.0.0.1:$port/healthz")
+            .with_timeout(http.ClientTimeout { total_ms: 100 })
+        let started = std.sys.Clock.now()
+        let timed_out = try {
+            let _ = send_once(mut connection, move request, ["127.0.0.1"], cancel)?
+            false
+        } catch {
+            http.ClientError.Request { kind: http.RequestError.Timeout { phase: .Total }, .. } => true
+            err => fail err
+        }
+        assert timed_out
+        assert std.sys.Clock.now() - started == 100_000_000
+        assert connection.dials() == 1
+        assert connection.active_count() == 0
+    }
+}

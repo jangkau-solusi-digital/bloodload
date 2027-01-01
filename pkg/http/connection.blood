@@ -1,0 +1,140 @@
+namespace bloodload_http
+
+@derive(Copy)
+pub struct TransportStateError {}
+
+@derive(Copy)
+pub struct RequestCancelled {}
+
+pub fn open_connection(keep_alive: bool = true) -> http.ClientReactorCore needs { std.sys.Poll } fails { std.sys.IoError } {
+    let config = http.ClientReactorConfig.default()
+        .with_allow_http(true)
+        .with_allow_private_ips(true)
+        .with_max_idle_total(if keep_alive { 1 } else { 0 })
+        .with_max_idle_per_host(if keep_alive { 1 } else { 0 })
+    http.ClientReactorCore.open(config)?
+}
+
+/// Sends one request to pre-resolved addresses and drains the response. Returns its status, headers, and body size.
+pub fn send_once(
+    mut connection: http.ClientReactorCore,
+    move request: http.ClientRequest,
+    addresses: Vec<str>,
+    cancel: std.tasks.CancelSource,
+) -> (u16, http.ClientHeaders, u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { http.ClientError, std.sys.IoError, RequestCancelled, TransportStateError } {
+    if cancel.is_cancelled() || std.tasks.scope_cancelled() { fail RequestCancelled {} }
+    let prepared = connection.config().prepare_request(move request, .None, addresses)?
+    let ticket = connection.submit_open(move prepared, std.sys.Clock.now())?
+    let event = try {
+        next_event(mut connection, cancel)?
+    } catch {
+        err => {
+            let _ = connection.submit_cancel(ticket, std.sys.Clock.now())
+            let cancelled_events = connection.take_events()
+            discard_events(mut connection, move cancelled_events)?
+            fail err
+        }
+    }
+    let (status, headers, body) = match move event {
+        .Opened { response, .. } => http.OpenedResponse.into_parts(move response),
+        .OpenFailed { err, .. } => fail err,
+        other => {
+            discard_event(mut connection, move other)?
+            fail TransportStateError {}
+        },
+    }
+
+    let bytes = try {
+        read_body(mut connection, body, cancel)?
+    } catch {
+        err => {
+            let _ = connection.submit_close(move body, .Abort, std.sys.Clock.now())?
+            fail err
+        }
+    }
+    let _ = connection.submit_close(move body, .Graceful, std.sys.Clock.now())?
+    (status, move headers, bytes)
+}
+
+priv fn read_body(mut connection: http.ClientReactorCore, body: http.BodyHandle, cancel: std.tasks.CancelSource) -> u64
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { http.ClientError, std.sys.IoError, RequestCancelled, TransportStateError } {
+    let bytes: u64 = 0
+    loop {
+        connection.submit_read(body, 16_384, std.sys.Clock.now())?
+        match move next_event(mut connection, cancel)? {
+            .ReadDone { chunk, .. } => {
+                bytes += chunk.data.len()
+                if chunk.done { return bytes }
+            },
+            .ReadFailed { err, .. } => fail err,
+            other => {
+                discard_event(mut connection, move other)?
+                fail TransportStateError {}
+            },
+        }
+    }
+}
+
+priv fn next_event(mut connection: http.ClientReactorCore, cancel: std.tasks.CancelSource) -> http.ReactorEvent
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { http.ClientError, std.sys.IoError, RequestCancelled, TransportStateError } {
+    while !connection.has_events() {
+        if cancel.is_cancelled() || std.tasks.scope_cancelled() { fail RequestCancelled {} }
+        // The caller can cancel from outside the reactor task scope.
+        let _ = connection.poll_once(.Some(20_000_000u64))?
+    }
+    take_event(mut connection)?
+}
+
+priv fn take_event(mut connection: http.ClientReactorCore) -> http.ReactorEvent
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { http.ClientError, TransportStateError } {
+    let events = connection.take_events()
+    if events.len_linear() != 1 {
+        discard_events(mut connection, move events)?
+        fail TransportStateError {}
+    }
+    let result = try events.pop_linear()
+    match move result {
+        .Ok(event) => {
+            if move Vec.into_empty(move events) is .Err(remaining) {
+                match try discard_events(mut connection, move remaining) {
+                    .Ok(_) => discard_event(mut connection, move event)?,
+                    .Err(err) => {
+                        discard_event(mut connection, move event)?
+                        fail err
+                    },
+                }
+                fail TransportStateError {}
+            }
+            move event
+        },
+        .Err(_) => {
+            discard_events(mut connection, move events)?
+            fail TransportStateError {}
+        },
+    }
+}
+
+priv fn discard_events(mut connection: http.ClientReactorCore, move events: Vec<http.ReactorEvent>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { http.ClientError } {
+    let failure: Option<http.ClientError> = .None
+    Vec.drain_with<http.ReactorEvent>(move events, |move event: http.ReactorEvent| {
+        if (try discard_event(mut connection, move event)) is .Err(err) {
+            failure = .Some(err)
+        }
+    })
+    if failure is .Some(err) { fail err }
+}
+
+priv fn discard_event(mut connection: http.ClientReactorCore, move event: http.ReactorEvent)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { http.ClientError } {
+    if move event is .Opened { response, .. } {
+        let (_, _, body) = http.OpenedResponse.into_parts(move response)
+        let _ = connection.submit_close(move body, .Abort, std.sys.Clock.now())?
+    }
+}

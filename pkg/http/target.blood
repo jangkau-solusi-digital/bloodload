@@ -1,0 +1,10 @@
+namespace bloodload_http
+
+@derive(Copy)
+pub struct UnsupportedScheme {}
+
+pub fn parse_target(url: str) -> http.Url fails { http.BadUrl, UnsupportedScheme } {
+    let target = http.parse_url(url)?
+    if target.scheme is .Http { return target }
+    fail UnsupportedScheme {}
+}

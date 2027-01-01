@@ -1,0 +1,19 @@
+namespace bloodload_http
+
+test "accepts plain HTTP for a CI service" {
+    let target = parse_target("http://api:8080/healthz")?
+    assert target.host == "api"
+    assert target.port == 8080
+    assert target.target == "/healthz"
+}
+
+test "rejects HTTPS targets" {
+    let rejected = try {
+        let _ = parse_target("https://api/healthz")?
+        false
+    } catch {
+        UnsupportedScheme { .. } => true
+        http.BadUrl { .. } => false
+    }
+    assert rejected
+}
