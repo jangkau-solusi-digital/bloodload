@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Run your first Bloodload test, set a CI budget, and save a report.">
+  <title>Use Bloodload | Documentation</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="page">
+    <header>
+      <a class="wordmark" href="./">blood<span>load</span></a>
+      <nav aria-label="Project">
+        <a href="./#install">Install</a>
+        <a href="./#benchmarks">Benchmarks</a>
+        <a href="docs.html" aria-current="page">Docs</a>
+        <a href="https://github.com/jangkau-solusi-digital/bloodload">GitHub</a>
+      </nav>
+    </header>
+    <article class="guide">
+      <h1>Use Bloodload</h1>
+      <p>Send traffic to an HTTP endpoint, read its latency and errors, and catch regressions in CI.</p>
+      <nav aria-label="On this page">
+        <a href="#quick-start">Quick start</a>
+        <a href="#choose-the-load">Choose the load</a>
+        <a href="#ci-budget">CI budgets</a>
+        <a href="#save-a-report">Reports</a>
+      </nav>
+      <section id="quick-start">
+        <h2>Run your first test</h2>
+        <p><a href="./#install">Install Bloodload</a>, then start the bundled fixture in one terminal.</p>
+        <pre tabindex="0"><code>bloodload-fixture --port 18080</code></pre>
+        <p>In a second terminal, send 1,000 requests with four concurrent workers.</p>
+        <pre tabindex="0"><code>bloodload attack -n 1000 -c 4 \
+  http://127.0.0.1:18080/healthz</code></pre>
+        <p>The summary should show 1,000 successful responses. Compare throughput in requests per second, p95 latency for successful responses, and the error count. p95 is the latency at or below which 95% of successful requests finished.</p>
+      </section>
+      <section id="choose-the-load">
+        <h2>Choose the load</h2>
+        <p>Use <code>-n</code> for a fixed request count and <code>-z</code> for a fixed duration. To schedule a steady 100 requests per second across all workers, use <code>--arrival-rate</code>.</p>
+        <pre tabindex="0"><code>bloodload attack -z 5s -c 8 \
+  --arrival-rate 100 \
+  http://127.0.0.1:18080/healthz</code></pre>
+        <p>Check the scheduled and dropped counts. Bloodload can drop a scheduled request when no worker is available to start it on time.</p>
+        <p><a href="https://github.com/jangkau-solusi-digital/bloodload/blob/main/docs/cli.md">Read the command-line reference</a></p>
+      </section>
+      <section id="ci-budget">
+        <h2>Set a CI budget</h2>
+        <p>Save this as <code>health.toml</code> to allow up to 100 ms at p95 and require zero errors.</p>
+        <pre tabindex="0"><code>url = "http://127.0.0.1:18080/healthz"
+requests = 100
+concurrency = 4
+deadline_ms = 2000
+p95_ms = 100
+error_basis_points = 0</code></pre>
+        <p>Validate the file, then run it and save a JSON report.</p>
+        <pre tabindex="0"><code>bloodload check health.toml
+bloodload run health.toml --report json \
+  &gt; bloodload-report.json</code></pre>
+        <p>The run exits 0 when the budgets pass, 1 when a budget fails, and 2 for invalid configuration or an incomplete run. Point the scenario at your test service when you move it into CI.</p>
+        <p><a href="https://github.com/jangkau-solusi-digital/bloodload/blob/main/examples/pull-request.yml">See the GitHub Actions example</a> · <a href="https://github.com/jangkau-solusi-digital/bloodload/blob/main/docs/scenarios.md">Read the scenario reference</a></p>
+      </section>
+      <section id="save-a-report">
+        <h2>Save and plot request results</h2>
+        <p>Write newline-delimited JSON for individual requests, then turn it into a standalone HTML latency chart.</p>
+        <pre tabindex="0"><code>bloodload attack -n 1000 -c 4 \
+  --report ndjson \
+  http://127.0.0.1:18080/healthz &gt; results.ndjson
+bloodload plot results.ndjson &gt; latency.html</code></pre>
+        <p>Open <code>latency.html</code> in your browser.</p>
+      </section>
+    </article>
+    <footer>
+      <a href="https://github.com/jangkau-solusi-digital/bloodload/blob/main/docs/comparison.md">Coming from hey or Vegeta</a>
+      <a href="https://github.com/jangkau-solusi-digital/bloodload/blob/main/docs/README.md">All reference docs</a>
+    </footer>
+  </main>
+</body>
+</html>
