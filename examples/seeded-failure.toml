@@ -1,0 +1,12 @@
+url = "http://127.0.0.1:8080/fault"
+method = "GET"
+requests = 100
+concurrency = 4
+warmup = 8
+deadline_ms = 2000
+p95_ms = 1000
+error_basis_points = 500
+ordinal_header = "X-Bloodload-Ordinal"
+
+[headers]
+X-Bloodload-Seed = "42"

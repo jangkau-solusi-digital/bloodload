@@ -1,0 +1,19 @@
+url = "http://127.0.0.1:8080/healthz"
+concurrency = 4
+max_workers = 16
+arrival_rate = 20
+deadline_ms = 1000
+p95_ms = 250
+error_basis_points = 100
+
+[[stages]]
+duration_ms = 5000
+arrival_rate = 200
+
+[[stages]]
+duration_ms = 5000
+arrival_rate = 200
+
+[[stages]]
+duration_ms = 2000
+arrival_rate = 0

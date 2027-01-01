@@ -1,0 +1,41 @@
+name: API regression
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Bloodload
+        working-directory: ${{ runner.temp }}
+        run: |
+          version=0.1.0
+          archive="bloodload-$version-linux-x86_64.tar.gz"
+          url="https://github.com/jangkau-solusi-digital/bloodload/releases/download/v$version"
+          curl -fsSLO "$url/$archive"
+          curl -fsSLO "$url/$archive.sha256"
+          sha256sum --check "$archive.sha256"
+          tar -xzf "$archive"
+          printf '%s\n' "$PWD/${archive%.tar.gz}" >> "$GITHUB_PATH"
+      - name: Run the API budget
+        run: |
+          bloodload-fixture --port 8080 &
+          fixture_pid=$!
+          trap 'kill -TERM "$fixture_pid" 2>/dev/null || :; wait "$fixture_pid" || :' EXIT
+          curl --fail --silent --show-error --retry 5 --retry-connrefused \
+            --retry-delay 1 http://127.0.0.1:8080/healthz
+          bloodload run examples/health.toml --report json > bloodload-report.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: bloodload-report
+          path: bloodload-report.json
+          if-no-files-found: error
+          retention-days: 7

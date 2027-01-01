@@ -1,0 +1,20 @@
+url = "http://127.0.0.1:8080/account"
+requests = 100
+concurrency = 4
+warmup = 8
+deadline_ms = 2000
+p95_ms = 1000
+error_basis_points = 0
+
+[[setup]]
+url = "http://127.0.0.1:8080/login"
+method = "POST"
+body_env = "BLOODLOAD_DEMO_LOGIN"
+capture_cookies = true
+
+[setup.capture_headers]
+Authorization = "X-Session-Token"
+
+[[setup]]
+url = "http://127.0.0.1:8080/session"
+method = "GET"
