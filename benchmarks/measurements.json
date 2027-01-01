@@ -1,0 +1,1918 @@
+{
+ "cpu": "AMD Ryzen 5 5600U with Radeon Graphics",
+ "cpus": 12,
+ "trials": 7,
+ "platform": "Linux x86_64",
+ "versions": {
+  "bloodload": "0.1.0",
+  "hey": "v0.1.4",
+  "vegeta": "v12.12.0",
+  "k6": "v1.3.0"
+ },
+ "workloads": [
+  {
+   "name": "startup",
+   "title": "1 request",
+   "url": "http://127.0.0.1:18967/",
+   "requests": 1,
+   "workers": 1,
+   "method": "GET",
+   "body_bytes": 0,
+   "http2": false,
+   "rate": 0,
+   "seconds": 0,
+   "tools": {
+    "bloodload": {
+     "trials": [
+      {
+       "seconds": 0.0068,
+       "cpu_seconds": 0.0069,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.013,
+       "cpu_seconds": 0.0117,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.0062,
+       "cpu_seconds": 0.0066,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.0067,
+       "cpu_seconds": 0.007,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.007,
+       "cpu_seconds": 0.0074,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.0061,
+       "cpu_seconds": 0.0064,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.0058,
+       "cpu_seconds": 0.0061,
+       "connections": 1,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+     ],
+     "repeated": 0
+    },
+    "hey": {
+     "trials": [
+      {
+       "seconds": 0.0091,
+       "cpu_seconds": 0.0094,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.0082,
+       "cpu_seconds": 0.0089,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.0074,
+       "cpu_seconds": 0.0081,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.0088,
+       "cpu_seconds": 0.0095,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.0152,
+       "cpu_seconds": 0.0136,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.008,
+       "cpu_seconds": 0.0087,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.0075,
+       "cpu_seconds": 0.0083,
+       "connections": 1,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+     ],
+     "repeated": 0
+    },
+    "vegeta": {
+     "trials": [
+      {
+       "seconds": 0.0151,
+       "cpu_seconds": 0.0143,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.0092,
+       "cpu_seconds": 0.0099,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.0127,
+       "cpu_seconds": 0.0134,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.0083,
+       "cpu_seconds": 0.0089,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.0243,
+       "cpu_seconds": 0.0151,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.0086,
+       "cpu_seconds": 0.0091,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.0073,
+       "cpu_seconds": 0.0079,
+       "connections": 1,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+     ],
+     "repeated": 0
+    },
+    "k6": {
+     "trials": [
+      {
+       "seconds": 0.0431,
+       "cpu_seconds": 0.0568,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.0545,
+       "cpu_seconds": 0.0682,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.0539,
+       "cpu_seconds": 0.0657,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.0318,
+       "cpu_seconds": 0.0474,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.0639,
+       "cpu_seconds": 0.067,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.0657,
+       "cpu_seconds": 0.0722,
+       "connections": 1,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.0622,
+       "cpu_seconds": 0.072,
+       "connections": 1,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+     ],
+     "repeated": 0
+    }
+   }
+  },
+  {
+   "name": "get",
+   "title": "50,000 GET, 4 workers",
+   "url": "http://127.0.0.1:18967/",
+   "requests": 50000,
+   "workers": 4,
+   "method": "GET",
+   "body_bytes": 0,
+   "http2": false,
+   "rate": 0,
+   "seconds": 0,
+   "tools": {
+    "bloodload": {
+     "trials": [
+      {
+       "seconds": 1.0583,
+       "cpu_seconds": 2.3398,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.9072,
+       "cpu_seconds": 1.985,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.897,
+       "cpu_seconds": 1.966,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.035,
+       "cpu_seconds": 2.2676,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.0151,
+       "cpu_seconds": 2.2394,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.1048,
+       "cpu_seconds": 2.3755,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.0476,
+       "cpu_seconds": 2.3161,
+       "connections": 4,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000
+     ],
+     "repeated": 47
+    },
+    "hey": {
+     "trials": [
+      {
+       "seconds": 1.258,
+       "cpu_seconds": 3.3394,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.2676,
+       "cpu_seconds": 3.3886,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.2205,
+       "cpu_seconds": 3.2496,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.3775,
+       "cpu_seconds": 3.7035,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.3904,
+       "cpu_seconds": 3.704,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.4081,
+       "cpu_seconds": 3.7947,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.4558,
+       "cpu_seconds": 3.8416,
+       "connections": 4,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000
+     ],
+     "repeated": 25
+    },
+    "vegeta": {
+     "trials": [
+      {
+       "seconds": 1.3724,
+       "cpu_seconds": 3.8326,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.3581,
+       "cpu_seconds": 3.762,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.3592,
+       "cpu_seconds": 3.7693,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.5328,
+       "cpu_seconds": 4.3401,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.6021,
+       "cpu_seconds": 4.4449,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.5243,
+       "cpu_seconds": 4.3015,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.6082,
+       "cpu_seconds": 4.6017,
+       "connections": 4,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000
+     ],
+     "repeated": 2
+    },
+    "k6": {
+     "trials": [
+      {
+       "seconds": 1.9051,
+       "cpu_seconds": 6.4331,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.8573,
+       "cpu_seconds": 6.2555,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.8615,
+       "cpu_seconds": 6.276,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 2.0039,
+       "cpu_seconds": 6.5318,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 2.1314,
+       "cpu_seconds": 7.0539,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 2.1937,
+       "cpu_seconds": 7.2609,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 2.1255,
+       "cpu_seconds": 7.1493,
+       "connections": 4,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000
+     ],
+     "repeated": 3
+    }
+   }
+  },
+  {
+   "name": "get-50",
+   "title": "50,000 GET, 50 workers",
+   "url": "http://127.0.0.1:18967/",
+   "requests": 50000,
+   "workers": 50,
+   "method": "GET",
+   "body_bytes": 0,
+   "http2": false,
+   "rate": 0,
+   "seconds": 0,
+   "tools": {
+    "bloodload": {
+     "trials": [
+      {
+       "seconds": 0.5719,
+       "cpu_seconds": 2.7984,
+       "connections": 50,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.4795,
+       "cpu_seconds": 2.4473,
+       "connections": 50,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.4845,
+       "cpu_seconds": 2.4982,
+       "connections": 50,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.469,
+       "cpu_seconds": 2.4122,
+       "connections": 50,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.4336,
+       "cpu_seconds": 2.3174,
+       "connections": 50,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.4408,
+       "cpu_seconds": 2.3405,
+       "connections": 50,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.5227,
+       "cpu_seconds": 2.5796,
+       "connections": 50,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000
+     ],
+     "repeated": 3
+    },
+    "hey": {
+     "trials": [
+      {
+       "seconds": 0.646,
+       "cpu_seconds": 3.3048,
+       "connections": 51,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.5404,
+       "cpu_seconds": 2.9875,
+       "connections": 53,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.5211,
+       "cpu_seconds": 2.9045,
+       "connections": 59,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.5638,
+       "cpu_seconds": 3.0294,
+       "connections": 53,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.596,
+       "cpu_seconds": 3.0548,
+       "connections": 51,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.6341,
+       "cpu_seconds": 3.2211,
+       "connections": 69,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.6455,
+       "cpu_seconds": 3.3088,
+       "connections": 52,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000
+     ],
+     "repeated": 6
+    },
+    "vegeta": {
+     "trials": [
+      {
+       "seconds": 0.8324,
+       "cpu_seconds": 4.4958,
+       "connections": 51,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7304,
+       "cpu_seconds": 4.0777,
+       "connections": 52,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7861,
+       "cpu_seconds": 4.2749,
+       "connections": 55,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.6996,
+       "cpu_seconds": 4.0779,
+       "connections": 52,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7572,
+       "cpu_seconds": 4.3032,
+       "connections": 50,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7162,
+       "cpu_seconds": 4.082,
+       "connections": 51,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7283,
+       "cpu_seconds": 4.1303,
+       "connections": 56,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000
+     ],
+     "repeated": 2
+    },
+    "k6": {
+     "trials": [
+      {
+       "seconds": 0.8996,
+       "cpu_seconds": 6.5772,
+       "connections": 50,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.9986,
+       "cpu_seconds": 6.9172,
+       "connections": 50,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.1078,
+       "cpu_seconds": 6.3966,
+       "connections": 50,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.0795,
+       "cpu_seconds": 7.1542,
+       "connections": 50,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.877,
+       "cpu_seconds": 6.3554,
+       "connections": 50,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.9391,
+       "cpu_seconds": 6.5473,
+       "connections": 50,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.9448,
+       "cpu_seconds": 6.4423,
+       "connections": 50,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000
+     ],
+     "repeated": 2
+    }
+   }
+  },
+  {
+   "name": "post",
+   "title": "50,000 POST with 4 KiB, 4 workers",
+   "url": "http://127.0.0.1:18967/",
+   "requests": 50000,
+   "workers": 4,
+   "method": "POST",
+   "body_bytes": 4096,
+   "http2": false,
+   "rate": 0,
+   "seconds": 0,
+   "tools": {
+    "bloodload": {
+     "trials": [
+      {
+       "seconds": 1.1389,
+       "cpu_seconds": 2.4592,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.0384,
+       "cpu_seconds": 2.2221,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.1467,
+       "cpu_seconds": 2.4904,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.1953,
+       "cpu_seconds": 2.5772,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.0599,
+       "cpu_seconds": 2.2836,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.1462,
+       "cpu_seconds": 2.4765,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.1805,
+       "cpu_seconds": 2.5544,
+       "connections": 4,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000
+     ],
+     "repeated": 2
+    },
+    "hey": {
+     "trials": [
+      {
+       "seconds": 1.6552,
+       "cpu_seconds": 4.7019,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.5742,
+       "cpu_seconds": 4.4802,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.6708,
+       "cpu_seconds": 4.8249,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.5518,
+       "cpu_seconds": 4.453,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.6684,
+       "cpu_seconds": 4.6728,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.6762,
+       "cpu_seconds": 4.7806,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.7017,
+       "cpu_seconds": 4.8266,
+       "connections": 4,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000
+     ],
+     "repeated": 1
+    },
+    "vegeta": {
+     "trials": [
+      {
+       "seconds": 1.8155,
+       "cpu_seconds": 5.5348,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.6922,
+       "cpu_seconds": 5.1826,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.7432,
+       "cpu_seconds": 5.3699,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.7292,
+       "cpu_seconds": 5.3069,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.9648,
+       "cpu_seconds": 5.9887,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.8976,
+       "cpu_seconds": 5.8343,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 2.026,
+       "cpu_seconds": 6.084,
+       "connections": 4,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000
+     ],
+     "repeated": 1
+    },
+    "k6": {
+     "trials": [
+      {
+       "seconds": 2.2763,
+       "cpu_seconds": 8.3417,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 2.4965,
+       "cpu_seconds": 8.9762,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 2.5706,
+       "cpu_seconds": 9.397,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 2.6024,
+       "cpu_seconds": 9.4195,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 2.6341,
+       "cpu_seconds": 9.2446,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 2.6195,
+       "cpu_seconds": 9.5501,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 2.5844,
+       "cpu_seconds": 9.3687,
+       "connections": 4,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000,
+      50000
+     ],
+     "repeated": 0
+    }
+   }
+  },
+  {
+   "name": "https",
+   "title": "20,000 HTTPS GET, 4 workers",
+   "url": "https://127.0.0.1:18968/",
+   "requests": 20000,
+   "workers": 4,
+   "method": "GET",
+   "body_bytes": 0,
+   "http2": false,
+   "rate": 0,
+   "seconds": 0,
+   "tools": {
+    "bloodload": {
+     "trials": [
+      {
+       "seconds": 0.5236,
+       "cpu_seconds": 1.2489,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.5113,
+       "cpu_seconds": 1.2402,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.5088,
+       "cpu_seconds": 1.2394,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.5052,
+       "cpu_seconds": 1.2355,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.5023,
+       "cpu_seconds": 1.2273,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.5042,
+       "cpu_seconds": 1.2315,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.4973,
+       "cpu_seconds": 1.2085,
+       "connections": 4,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      20000,
+      20000,
+      20000,
+      20000,
+      20000,
+      20000,
+      20000
+     ],
+     "repeated": 0
+    },
+    "hey": {
+     "trials": [
+      {
+       "seconds": 0.6441,
+       "cpu_seconds": 1.7322,
+       "connections": 7,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.6434,
+       "cpu_seconds": 1.7174,
+       "connections": 5,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.612,
+       "cpu_seconds": 1.6406,
+       "connections": 9,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.618,
+       "cpu_seconds": 1.6648,
+       "connections": 14,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.621,
+       "cpu_seconds": 1.675,
+       "connections": 11,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.6129,
+       "cpu_seconds": 1.6486,
+       "connections": 7,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.6099,
+       "cpu_seconds": 1.6401,
+       "connections": 12,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      20000,
+      20000,
+      20000,
+      20000,
+      20000,
+      20000,
+      20000
+     ],
+     "repeated": 0
+    },
+    "vegeta": {
+     "trials": [
+      {
+       "seconds": 0.662,
+       "cpu_seconds": 1.8417,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.6689,
+       "cpu_seconds": 1.8582,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.6482,
+       "cpu_seconds": 1.8008,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.6432,
+       "cpu_seconds": 1.806,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.6469,
+       "cpu_seconds": 1.7906,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.6429,
+       "cpu_seconds": 1.7872,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.6499,
+       "cpu_seconds": 1.8029,
+       "connections": 4,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      20000,
+      20000,
+      20000,
+      20000,
+      20000,
+      20000,
+      20000
+     ],
+     "repeated": 0
+    },
+    "k6": {
+     "trials": [
+      {
+       "seconds": 0.9267,
+       "cpu_seconds": 3.0588,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.9027,
+       "cpu_seconds": 3.0022,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.8973,
+       "cpu_seconds": 2.9675,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.9165,
+       "cpu_seconds": 3.0127,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.9173,
+       "cpu_seconds": 3.0132,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.9076,
+       "cpu_seconds": 2.9925,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.8933,
+       "cpu_seconds": 2.9615,
+       "connections": 4,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      20000,
+      20000,
+      20000,
+      20000,
+      20000,
+      20000,
+      20000
+     ],
+     "repeated": 0
+    }
+   }
+  },
+  {
+   "name": "http2",
+   "title": "20,000 HTTP/2 GET, 4 workers",
+   "url": "https://127.0.0.1:18968/",
+   "requests": 20000,
+   "workers": 4,
+   "method": "GET",
+   "body_bytes": 0,
+   "http2": true,
+   "rate": 0,
+   "seconds": 0,
+   "tools": {
+    "bloodload": {
+     "trials": [
+      {
+       "seconds": 0.8934,
+       "cpu_seconds": 2.2222,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.774,
+       "cpu_seconds": 1.9419,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7878,
+       "cpu_seconds": 1.9666,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7667,
+       "cpu_seconds": 1.9355,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7731,
+       "cpu_seconds": 1.9494,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7672,
+       "cpu_seconds": 1.9319,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7685,
+       "cpu_seconds": 1.9232,
+       "connections": 4,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      20000,
+      20000,
+      20000,
+      20000,
+      20000,
+      20000,
+      20000
+     ],
+     "repeated": 0
+    },
+    "hey": {
+     "trials": [
+      {
+       "seconds": 1.1075,
+       "cpu_seconds": 2.0593,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.0261,
+       "cpu_seconds": 1.9109,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.0015,
+       "cpu_seconds": 1.8521,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.0052,
+       "cpu_seconds": 1.8636,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.0095,
+       "cpu_seconds": 1.8502,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.9524,
+       "cpu_seconds": 1.7455,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.075,
+       "cpu_seconds": 1.9009,
+       "connections": 4,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      20000,
+      20000,
+      20000,
+      20000,
+      20000,
+      20000,
+      20000
+     ],
+     "repeated": 1
+    },
+    "vegeta": {
+     "trials": [
+      {
+       "seconds": 1.1678,
+       "cpu_seconds": 2.4947,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.0422,
+       "cpu_seconds": 2.1992,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.0374,
+       "cpu_seconds": 2.1798,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.0768,
+       "cpu_seconds": 2.2579,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.0641,
+       "cpu_seconds": 2.2191,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.0478,
+       "cpu_seconds": 2.1915,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.0732,
+       "cpu_seconds": 2.2431,
+       "connections": 4,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      20000,
+      20000,
+      20000,
+      20000,
+      20000,
+      20000,
+      20000
+     ],
+     "repeated": 0
+    },
+    "k6": {
+     "trials": [
+      {
+       "seconds": 1.2059,
+       "cpu_seconds": 3.586,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.02,
+       "cpu_seconds": 3.1157,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.0124,
+       "cpu_seconds": 3.0715,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.1002,
+       "cpu_seconds": 3.2378,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.0112,
+       "cpu_seconds": 3.0728,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.0109,
+       "cpu_seconds": 3.0806,
+       "connections": 4,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 1.0168,
+       "cpu_seconds": 3.0685,
+       "connections": 4,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      20000,
+      20000,
+      20000,
+      20000,
+      20000,
+      20000,
+      20000
+     ],
+     "repeated": 0
+    }
+   }
+  },
+  {
+   "name": "mixed",
+   "title": "10,000 GET, 10% slow, 10% 503, 8 workers",
+   "url": "http://127.0.0.1:18967/mixed",
+   "requests": 10000,
+   "workers": 8,
+   "method": "GET",
+   "body_bytes": 0,
+   "http2": false,
+   "rate": 0,
+   "seconds": 0,
+   "tools": {
+    "bloodload": {
+     "trials": [
+      {
+       "seconds": 0.7397,
+       "cpu_seconds": 0.3944,
+       "connections": 8,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7402,
+       "cpu_seconds": 0.421,
+       "connections": 8,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7429,
+       "cpu_seconds": 0.4241,
+       "connections": 8,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7364,
+       "cpu_seconds": 0.4211,
+       "connections": 8,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7471,
+       "cpu_seconds": 0.4218,
+       "connections": 8,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7362,
+       "cpu_seconds": 0.4203,
+       "connections": 8,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7445,
+       "cpu_seconds": 0.4236,
+       "connections": 8,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000
+     ],
+     "repeated": 3
+    },
+    "hey": {
+     "trials": [
+      {
+       "seconds": 0.8439,
+       "cpu_seconds": 0.7901,
+       "connections": 10,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.8348,
+       "cpu_seconds": 0.8023,
+       "connections": 9,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7988,
+       "cpu_seconds": 0.7747,
+       "connections": 8,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.8459,
+       "cpu_seconds": 0.783,
+       "connections": 8,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.8386,
+       "cpu_seconds": 0.7723,
+       "connections": 9,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.8715,
+       "cpu_seconds": 0.7868,
+       "connections": 8,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.8472,
+       "cpu_seconds": 0.7797,
+       "connections": 8,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000
+     ],
+     "repeated": 3
+    },
+    "vegeta": {
+     "trials": [
+      {
+       "seconds": 0.7907,
+       "cpu_seconds": 0.9211,
+       "connections": 8,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7846,
+       "cpu_seconds": 0.9213,
+       "connections": 8,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7753,
+       "cpu_seconds": 0.9333,
+       "connections": 8,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7816,
+       "cpu_seconds": 1.0257,
+       "connections": 8,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7713,
+       "cpu_seconds": 0.9213,
+       "connections": 8,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7879,
+       "cpu_seconds": 0.9005,
+       "connections": 8,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.7856,
+       "cpu_seconds": 0.8988,
+       "connections": 8,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000
+     ],
+     "repeated": 2
+    },
+    "k6": {
+     "trials": [
+      {
+       "seconds": 0.8405,
+       "cpu_seconds": 1.3842,
+       "connections": 8,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.8456,
+       "cpu_seconds": 1.3872,
+       "connections": 8,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.8372,
+       "cpu_seconds": 1.3384,
+       "connections": 8,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.8567,
+       "cpu_seconds": 1.5232,
+       "connections": 8,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.8313,
+       "cpu_seconds": 1.2736,
+       "connections": 8,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.8334,
+       "cpu_seconds": 1.2785,
+       "connections": 8,
+       "pacing_p99_ms": null
+      },
+      {
+       "seconds": 0.8289,
+       "cpu_seconds": 1.2699,
+       "connections": 8,
+       "pacing_p99_ms": null
+      }
+     ],
+     "received": [
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000,
+      10000
+     ],
+     "repeated": 0
+    }
+   }
+  },
+  {
+   "name": "rate",
+   "title": "2,000 req/s for 3 s, 16 workers",
+   "url": "http://127.0.0.1:18967/",
+   "requests": 6000,
+   "workers": 16,
+   "method": "GET",
+   "body_bytes": 0,
+   "http2": false,
+   "rate": 2000,
+   "seconds": 3,
+   "tools": {
+    "bloodload": {
+     "trials": [
+      {
+       "seconds": 3.0072,
+       "cpu_seconds": 0.3732,
+       "connections": 16,
+       "pacing_p99_ms": 0.062
+      },
+      {
+       "seconds": 3.0073,
+       "cpu_seconds": 0.3834,
+       "connections": 16,
+       "pacing_p99_ms": 0.06
+      },
+      {
+       "seconds": 3.0074,
+       "cpu_seconds": 0.3965,
+       "connections": 16,
+       "pacing_p99_ms": 0.059
+      },
+      {
+       "seconds": 3.0073,
+       "cpu_seconds": 0.3788,
+       "connections": 16,
+       "pacing_p99_ms": 0.063
+      },
+      {
+       "seconds": 3.0068,
+       "cpu_seconds": 0.3799,
+       "connections": 16,
+       "pacing_p99_ms": 0.09
+      },
+      {
+       "seconds": 3.0076,
+       "cpu_seconds": 0.3948,
+       "connections": 16,
+       "pacing_p99_ms": 0.058
+      },
+      {
+       "seconds": 3.0082,
+       "cpu_seconds": 0.3876,
+       "connections": 16,
+       "pacing_p99_ms": 0.072
+      }
+     ],
+     "received": [
+      6000,
+      6000,
+      6000,
+      6000,
+      6000,
+      6000,
+      6000
+     ],
+     "repeated": 0
+    },
+    "hey": {
+     "trials": [
+      {
+       "seconds": 3.0113,
+       "cpu_seconds": 0.8485,
+       "connections": 16,
+       "pacing_p99_ms": 4.108
+      },
+      {
+       "seconds": 3.0098,
+       "cpu_seconds": 0.8651,
+       "connections": 16,
+       "pacing_p99_ms": 4.108
+      },
+      {
+       "seconds": 3.0116,
+       "cpu_seconds": 0.8246,
+       "connections": 16,
+       "pacing_p99_ms": 4.144
+      },
+      {
+       "seconds": 3.0109,
+       "cpu_seconds": 0.8296,
+       "connections": 16,
+       "pacing_p99_ms": 4.117
+      },
+      {
+       "seconds": 3.0116,
+       "cpu_seconds": 0.8462,
+       "connections": 16,
+       "pacing_p99_ms": 4.142
+      },
+      {
+       "seconds": 3.0114,
+       "cpu_seconds": 0.8325,
+       "connections": 16,
+       "pacing_p99_ms": 4.123
+      },
+      {
+       "seconds": 3.0113,
+       "cpu_seconds": 0.8637,
+       "connections": 16,
+       "pacing_p99_ms": 4.103
+      }
+     ],
+     "received": [
+      6000,
+      6000,
+      6000,
+      6000,
+      6000,
+      6000,
+      6000
+     ],
+     "repeated": 0
+    },
+    "vegeta": {
+     "trials": [
+      {
+       "seconds": 3.0099,
+       "cpu_seconds": 0.7331,
+       "connections": 3,
+       "pacing_p99_ms": 0.606
+      },
+      {
+       "seconds": 3.0091,
+       "cpu_seconds": 0.742,
+       "connections": 3,
+       "pacing_p99_ms": 0.613
+      },
+      {
+       "seconds": 3.0086,
+       "cpu_seconds": 0.7409,
+       "connections": 3,
+       "pacing_p99_ms": 0.609
+      },
+      {
+       "seconds": 3.0081,
+       "cpu_seconds": 0.7439,
+       "connections": 7,
+       "pacing_p99_ms": 0.622
+      },
+      {
+       "seconds": 3.0093,
+       "cpu_seconds": 0.7445,
+       "connections": 7,
+       "pacing_p99_ms": 0.605
+      },
+      {
+       "seconds": 3.0078,
+       "cpu_seconds": 0.7366,
+       "connections": 7,
+       "pacing_p99_ms": 0.616
+      },
+      {
+       "seconds": 3.0087,
+       "cpu_seconds": 0.7346,
+       "connections": 3,
+       "pacing_p99_ms": 0.615
+      }
+     ],
+     "received": [
+      6000,
+      6000,
+      5999,
+      5999,
+      6000,
+      5999,
+      6000
+     ],
+     "repeated": 0
+    },
+    "k6": {
+     "trials": [
+      {
+       "seconds": 3.0374,
+       "cpu_seconds": 1.1454,
+       "connections": 16,
+       "pacing_p99_ms": 0.596
+      },
+      {
+       "seconds": 3.0388,
+       "cpu_seconds": 1.1533,
+       "connections": 16,
+       "pacing_p99_ms": 0.595
+      },
+      {
+       "seconds": 3.0377,
+       "cpu_seconds": 1.1411,
+       "connections": 16,
+       "pacing_p99_ms": 0.599
+      },
+      {
+       "seconds": 3.0415,
+       "cpu_seconds": 1.1463,
+       "connections": 16,
+       "pacing_p99_ms": 0.595
+      },
+      {
+       "seconds": 3.041,
+       "cpu_seconds": 1.1599,
+       "connections": 16,
+       "pacing_p99_ms": 0.597
+      },
+      {
+       "seconds": 3.0378,
+       "cpu_seconds": 1.1508,
+       "connections": 16,
+       "pacing_p99_ms": 0.602
+      },
+      {
+       "seconds": 3.0383,
+       "cpu_seconds": 1.1275,
+       "connections": 16,
+       "pacing_p99_ms": 0.604
+      }
+     ],
+     "received": [
+      6000,
+      6002,
+      6002,
+      6002,
+      6001,
+      6000,
+      6001
+     ],
+     "repeated": 0
+    }
+   }
+  }
+ ]
+}
