@@ -1,0 +1,146 @@
+namespace bloodload_curl
+
+priv const OK_REPLY: str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+
+priv enum Step { Reply(str), Stall, Drop, ExpectIdleClose, Cancel }
+
+priv fn receive_request(peer: std.os.Fd) -> bool needs { std.sys.Net } fails { std.sys.IoError } {
+    let request = std.bytes.Bytes.new()
+    while request.len() < 4096 {
+        if std.sys.Net.recv_upto(peer, mut request, 4096 - request.len())? == 0 { return false }
+        if (try request.to_str()) is .Ok(text) && text.ends_with("\r\n\r\n") { return true }
+    }
+    false
+}
+
+priv fn serve_steps(
+    ready: std.sync.Sink<u16>, connections: Vec<Vec<Step>>, cancel: std.tasks.CancelSource,
+) needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = http.listen(0)?
+    defer std.sys.Net.close_quiet(move listener)
+    assert (ready.send(std.sys.Net.local_port(listener)?) is .Ok)
+    for steps in connections {
+        let peer = std.sys.Net.accept(listener)?
+        defer std.sys.Net.close_quiet(move peer)
+        for step in steps {
+            let received = receive_request(peer)?
+            match step {
+                .Reply(text) => {
+                    assert received
+                    std.sys.Net.send(peer, text)?
+                },
+                .Stall => {
+                    assert received
+                    assert !receive_request(peer)?
+                },
+                .Cancel => {
+                    assert received
+                    cancel.cancel()
+                    assert !receive_request(peer)?
+                },
+                .Drop => { assert received },
+                .ExpectIdleClose => { assert !received },
+            }
+        }
+    }
+}
+
+@derive(std.Eq, std.Show)
+priv struct Observed {
+    outcomes: Vec<str>
+    dials: u64
+}
+
+priv fn observe(connections: Vec<Vec<Step>>, config: Config, deadlines_ms: Vec<u64>) -> Observed
+    needs { CurlSys, std.sys.Net, std.tasks.Tasks, std.test.Asserts }
+    fails { Unavailable, std.sync.RecvTimeoutError } {
+    initialize()?
+    let client = Client.open()?
+    defer client.shutdown()
+    let ports = std.sync.Channel.new<u16>(1)
+    defer std.sync.Channel.release(move ports)
+    let ready = ports.sink()
+    defer std.sync.Sink.release(move ready)
+    let cancel = std.tasks.CancelSource.new()
+    defer cancel.close()
+    let outcomes: Vec<str> = []
+    scope {
+        let server = fork {
+            let local_ready = ready.share()
+            defer std.sync.Sink.release(move local_ready)
+            let source = cancel.share()
+            defer source.close()
+            serve_steps(local_ready, connections, source)?
+        }
+        errdefer std.tasks.Task.cancel(move server)
+        let port = ports.recv_timeout(2_000_000_000)?
+        let request = http.ClientRequest.get("http://127.0.0.1:$port/")
+        for deadline_ms in deadlines_ms {
+            outcomes.push(try { "${client.send(config, request, deadline_ms, cancel)?.status}" } catch {
+                Unsupported {} => "unsupported",
+                TimedOut {} => "timed out",
+                Cancelled {} => "cancelled",
+                TransferFailed {} => "failed",
+            })
+        }
+        assert (std.tasks.Task.join(move server) is .Ok)
+    }
+    Observed { outcomes, dials: client.dials() }
+}
+
+@timeout(ms: 8000)
+test "sequential requests share one connection" {
+    provide { std.sys.Host, std.tasks.PoolTasks, CurlSys } {
+        let observed = observe([[.Reply(OK_REPLY), .Reply(OK_REPLY), .Reply(OK_REPLY)]], Config {}, [2000, 2000, 2000])?
+        assert observed == Observed { outcomes: ["200", "200", "200"], dials: 1 }
+    }
+}
+
+@timeout(ms: 8000)
+test "disabled keep-alive opens a connection per request" {
+    provide { std.sys.Host, std.tasks.PoolTasks, CurlSys } {
+        let observed = observe([[.Reply(OK_REPLY)], [.Reply(OK_REPLY)]], Config { keep_alive: false }, [2000, 2000])?
+        assert observed == Observed { outcomes: ["200", "200"], dials: 2 }
+    }
+}
+
+@timeout(ms: 8000)
+test "a request dropped on a reused connection is not replayed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, CurlSys } {
+        let observed = observe([[.Reply(OK_REPLY), .Drop], [.ExpectIdleClose], [.Reply(OK_REPLY)]], Config {}, [2000, 2000, 2000])?
+        assert observed == Observed { outcomes: ["200", "failed", "200"], dials: 3 }
+    }
+}
+
+@timeout(ms: 8000)
+test "redirects share the connection and count as one attempt" {
+    provide { std.sys.Host, std.tasks.PoolTasks, CurlSys } {
+        let moved = "HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 0\r\n\r\n"
+        let observed = observe([[.Reply(OK_REPLY), .Reply(moved.clone()), .Reply(moved), .Reply(OK_REPLY)]], Config { redirects: 2 }, [2000, 2000])?
+        assert observed == Observed { outcomes: ["200", "200"], dials: 1 }
+    }
+}
+
+@timeout(ms: 8000)
+test "a stalled response times out and the next request recovers" {
+    provide { std.sys.Host, std.tasks.PoolTasks, CurlSys } {
+        let partial = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\no"
+        let observed = observe([[.Reply(OK_REPLY), .Stall], [.Reply(partial), .ExpectIdleClose], [.Reply(OK_REPLY)]], Config {}, [2000, 200, 200, 2000])?
+        assert observed == Observed { outcomes: ["200", "timed out", "timed out", "200"], dials: 3 }
+    }
+}
+
+@timeout(ms: 8000)
+test "cancellation closes the connection in use" {
+    provide { std.sys.Host, std.tasks.PoolTasks, CurlSys } {
+        let observed = observe([[.Reply(OK_REPLY), .Cancel]], Config {}, [2000, 2000])?
+        assert observed == Observed { outcomes: ["200", "cancelled"], dials: 1 }
+    }
+}
+
+test "response headers come from the final response and keep repeated names" {
+    let headers = parse_headers(b"HTTP/1.1 200 OK\r\nSet-Cookie: a=1\r\nset-cookie: b=2\r\nX-Token:  t1 \r\n\r\n")
+    assert headers.get_all("Set-Cookie").len() == 2
+    assert headers.get("X-Token") == Option.Some("t1")
+    assert headers.len() == 3
+}

@@ -1,0 +1,279 @@
+namespace bloodload_curl
+
+priv const OPT_URL: i32 = 10002
+priv const OPT_PROXY: i32 = 10004
+priv const OPT_USERAGENT: i32 = 10018
+priv const OPT_HTTPHEADER: i32 = 10023
+priv const OPT_SSLCERT: i32 = 10025
+priv const OPT_CUSTOMREQUEST: i32 = 10036
+priv const OPT_NOBODY: i32 = 44
+priv const OPT_FOLLOWLOCATION: i32 = 52
+priv const OPT_CAINFO: i32 = 10065
+priv const OPT_MAXREDIRS: i32 = 68
+priv const OPT_FRESH_CONNECT: i32 = 74
+priv const OPT_FORBID_REUSE: i32 = 75
+priv const OPT_HTTP_VERSION: i32 = 84
+priv const OPT_SSLKEY: i32 = 10087
+priv const OPT_ACCEPT_ENCODING: i32 = 10102
+priv const OPT_SSL_SESSIONID_CACHE: i32 = 150
+priv const OPT_TIMEOUT_MS: i32 = 155
+priv const OPT_NOPROXY: i32 = 10177
+priv const OPT_PROTOCOLS: i32 = 181
+priv const OPT_REDIR_PROTOCOLS: i32 = 182
+priv const OPT_RESOLVE: i32 = 10203
+priv const OPT_UNIX_SOCKET_PATH: i32 = 10231
+priv const OPT_INTERFACE: i32 = 10062
+priv const OPT_SSL_VERIFYPEER: i32 = 64
+priv const OPT_SSL_VERIFYHOST: i32 = 81
+priv const OPT_PROXYHEADER: i32 = 10228
+priv const OPT_HEADEROPT: i32 = 229
+priv const OPT_CONNECT_TO: i32 = 10243
+
+priv const HTTP_1_1: i64 = 2
+priv const HTTP_2: i64 = 3
+priv const HTTP_2_PRIOR_KNOWLEDGE: i64 = 5
+
+priv const PROTO_HTTP: i64 = 1
+priv const PROTO_HTTPS: i64 = 2
+
+priv const CODE_TIMED_OUT: i32 = 28
+priv const PENDING: i32 = -1
+priv const POLL_MS: i32 = 20
+
+pub shareable extern service CurlSys {
+    priv fn load() -> i32 = "bloodload_curl_load"
+    priv fn open_raw() -> u64 = "bloodload_curl_open"
+    priv fn close_raw(handle: u64) = "bloodload_curl_close"
+    priv fn reset(handle: u64) -> i32 = "bloodload_curl_reset"
+    priv fn set_long(handle: u64, option: i32, value: i64) -> i32 = "bloodload_curl_set_long"
+    priv fn set_text(handle: u64, option: i32, text: [u8]) -> i32 = "bloodload_curl_set_text"
+    priv fn set_body(handle: u64, body: [u8]) -> i32 = "bloodload_curl_set_body"
+    priv fn start(handle: u64) -> i32 = "bloodload_curl_start"
+    priv fn poll(handle: u64, wait_ms: i32, mut status: i32, mut dials: i32, mut bytes: i64) -> i32 = "bloodload_curl_poll"
+    priv fn keep_headers(handle: u64) -> i32 = "bloodload_curl_keep_headers"
+    priv fn read_headers(handle: u64, mut out: [u8]) -> u64 = "bloodload_curl_read_headers"
+    priv fn cancel_raw(handle: u64) = "bloodload_curl_cancel"
+}
+
+pub struct Config {
+    pub http2: bool = false
+    pub h2c: bool = false
+    pub proxy: Option<str> = .None
+    pub cacert: Option<str> = .None
+    pub cert: Option<str> = .None
+    pub key: Option<str> = .None
+    pub resolve: Vec<str> = []
+    pub unix_socket: Option<str> = .None
+    pub redirects: u64 = 0
+    pub compressed: bool = false
+    pub insecure: bool = false
+    pub host: Option<str> = .None
+    pub connect_to: Vec<str> = []
+    pub local_address: Option<str> = .None
+    pub proxy_headers: Vec<str> = []
+    pub keep_alive: bool = true
+}
+
+/// libcurl is missing, older than 7.80, or could not start.
+@derive(std.Show)
+pub struct Unavailable {
+    pub message: str
+}
+
+/// The installed libcurl rejected an option, such as HTTP/2 in a build without it.
+@derive(Copy)
+pub struct Unsupported {}
+
+@derive(Copy)
+pub struct TimedOut {}
+
+@derive(Copy)
+pub struct Cancelled {}
+
+@derive(Copy)
+pub struct TransferFailed {}
+
+@derive(Copy)
+pub struct Reply {
+    pub status: u16
+    pub body_bytes: u64
+}
+
+/// Keeps idle connections between requests. One thread uses it at a time.
+pub linear struct Client {
+    priv handle: u64
+    priv opened: u64 = 0
+}
+
+/// Loads libcurl for the process. Call once before any worker opens a client.
+pub fn initialize() needs { CurlSys } fails { Unavailable } {
+    match CurlSys.load() {
+        0 => (),
+        1 => fail Unavailable { message: "the selected transport requires libcurl 7.80 or later (libcurl.so.4)" },
+        2 => fail Unavailable { message: "the installed libcurl is older than 7.80" },
+        _ => fail Unavailable { message: "could not initialize libcurl" },
+    }
+}
+
+pub fn Client.open() -> Client needs { CurlSys } fails { Unavailable } {
+    let handle = CurlSys.open_raw()
+    if handle == 0 { fail Unavailable { message: "could not open a libcurl client" } }
+    Client { handle }
+}
+
+/// A placeholder for runs that do not use libcurl. Sending on it is a bug.
+pub fn Client.unopened() -> Client {
+    Client { handle: 0 }
+}
+
+pub fn Client.shutdown(move client: Client) needs { CurlSys } {
+    let Client { handle, .. } = move client
+    if handle != 0 { CurlSys.close_raw(handle) }
+}
+
+/// Connections opened so far, including any for redirects.
+pub fn Client.dials(client: Client) -> u64 {
+    client.opened
+}
+
+/// Sends one request, following configured redirects, and discards the response body.
+pub fn Client.send(
+    mut client: Client, config: Config, request: http.ClientRequest, deadline_ms: u64, cancel: std.tasks.CancelSource,
+) -> Reply
+    needs { CurlSys }
+    fails { Unsupported, TimedOut, Cancelled, TransferFailed } {
+    if cancel.is_cancelled() || std.tasks.scope_cancelled() { fail Cancelled {} }
+    prepare(client, config, request, deadline_ms)?
+    finish(mut client, cancel)?
+}
+
+/// Like [[Client.send]], but also returns the final response's headers.
+pub fn Client.send_for_headers(
+    mut client: Client, config: Config, request: http.ClientRequest, deadline_ms: u64, cancel: std.tasks.CancelSource,
+) -> (u16, http.ClientHeaders)
+    needs { CurlSys }
+    fails { Unsupported, TimedOut, Cancelled, TransferFailed } {
+    prepare(client, config, request, deadline_ms)?
+    accept(CurlSys.keep_headers(client.handle))?
+    let reply = finish(mut client, cancel)?
+    let none: Vec<u8> = []
+    let raw: Vec<u8> = Vec.filled(CurlSys.read_headers(client.handle, mut none), 0u8)
+    let _ = CurlSys.read_headers(client.handle, mut raw)
+    (reply.status, parse_headers(raw))
+}
+
+priv fn prepare(client: Client, config: Config, request: http.ClientRequest, deadline_ms: u64)
+    needs { CurlSys } fails { Unsupported } {
+    accept(CurlSys.reset(client.handle))?
+    configure_transport(client, config, deadline_ms)?
+    configure_request(client, config, request)?
+}
+
+priv fn finish(mut client: Client, cancel: std.tasks.CancelSource) -> Reply
+    needs { CurlSys } fails { Unsupported, TimedOut, Cancelled, TransferFailed } {
+    accept(CurlSys.start(client.handle))?
+    let status: i32 = 0
+    let dials: i32 = 0
+    let bytes: i64 = 0
+    let code = PENDING
+    while code == PENDING {
+        if cancel.is_cancelled() || std.tasks.scope_cancelled() {
+            CurlSys.cancel_raw(client.handle)
+            fail Cancelled {}
+        }
+        code = CurlSys.poll(client.handle, POLL_MS, mut status, mut dials, mut bytes)
+    }
+    client.opened += dials.to_u64()
+    if code == CODE_TIMED_OUT { fail TimedOut {} }
+    if code != 0 || status < 100 || status > 599 { fail TransferFailed {} }
+    Reply { status: status.to_u16(), body_bytes: bytes.to_u64() }
+}
+
+/// Skips the status line and any header the client type does not accept.
+priv fn parse_headers(raw: [u8]) -> http.ClientHeaders {
+    let headers = http.ClientHeaders.new()
+    let text = std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => return headers }
+    for line in text.lines() {
+        let colon = line.find(":") catch { std.NotFound {} => continue }
+        let name = line[0..colon].clone()
+        let value = line[colon + 1..line.len()].trim().clone()
+        headers.append(name, value) ?? ()
+    }
+    headers
+}
+
+priv fn configure_transport(client: Client, config: Config, deadline_ms: u64)
+    needs { CurlSys } fails { Unsupported } {
+    set_long(client, OPT_TIMEOUT_MS, deadline_ms.to_i64())?
+    set_long(client, OPT_PROTOCOLS, PROTO_HTTP + PROTO_HTTPS)?
+    set_long(client, OPT_HTTP_VERSION, if config.h2c { HTTP_2_PRIOR_KNOWLEDGE } else if config.http2 { HTTP_2 } else { HTTP_1_1 })?
+    set_text(client, OPT_PROXY, config.proxy ?? "")?
+    set_text(client, OPT_NOPROXY, if config.proxy.is_some() { "" } else { "*" })?
+    if config.cacert is .Some(file) { set_text(client, OPT_CAINFO, file)? }
+    if config.cert is .Some(file) { set_text(client, OPT_SSLCERT, file)? }
+    if config.key is .Some(file) { set_text(client, OPT_SSLKEY, file)? }
+    if config.unix_socket is .Some(path) { set_text(client, OPT_UNIX_SOCKET_PATH, path)? }
+    for address in config.resolve { set_text(client, OPT_RESOLVE, address)? }
+    for mapping in config.connect_to { set_text(client, OPT_CONNECT_TO, mapping)? }
+    if config.local_address is .Some(address) { set_text(client, OPT_INTERFACE, "host!$address")? }
+    if config.insecure {
+        set_long(client, OPT_SSL_VERIFYPEER, 0)?
+        set_long(client, OPT_SSL_VERIFYHOST, 0)?
+    }
+    if !config.proxy_headers.is_empty() {
+        set_long(client, OPT_HEADEROPT, 1)?
+        for header in config.proxy_headers { set_text(client, OPT_PROXYHEADER, header)? }
+    }
+    if config.compressed { set_text(client, OPT_ACCEPT_ENCODING, "")? }
+    if !config.keep_alive {
+        set_long(client, OPT_FRESH_CONNECT, 1)?
+        set_long(client, OPT_FORBID_REUSE, 1)?
+        set_long(client, OPT_SSL_SESSIONID_CACHE, 0)?
+    }
+}
+
+priv fn configure_request(client: Client, config: Config, request: http.ClientRequest)
+    needs { CurlSys } fails { Unsupported } {
+    set_text(client, OPT_URL, request.url)?
+    set_text(client, OPT_USERAGENT, "bloodload")?
+    if config.redirects > 0 {
+        set_long(client, OPT_FOLLOWLOCATION, 1)?
+        set_long(client, OPT_MAXREDIRS, config.redirects.to_i64())?
+        set_long(client, OPT_REDIR_PROTOCOLS, if request.url.starts_with("https://") { PROTO_HTTPS } else { PROTO_HTTP + PROTO_HTTPS })?
+    }
+    if config.host is .Some(host) { set_text(client, OPT_HTTPHEADER, "Host: $host")? }
+    for header in request.headers.entries() {
+        let line = std.bytes.of_str(header.name)
+        if header.value.is_empty() {
+            line.push(';')
+        } else {
+            for byte in std.bytes.of_str(": ") { line.push(byte) }
+            for byte in header.value { line.push(byte) }
+        }
+        set_text(client, OPT_HTTPHEADER, line)?
+    }
+    match request.body {
+        .Bytes { data } => accept(CurlSys.set_body(client.handle, data))?,
+        .Text { data } | .Json { data } => accept(CurlSys.set_body(client.handle, data))?,
+        .Empty => (),
+    }
+    if !(request.body is .Empty) && !request.headers.contains("Content-Type") {
+        if request.body.default_content_type() is .Some(kind) {
+            set_text(client, OPT_HTTPHEADER, "Content-Type: $kind")?
+        }
+    }
+    if request.method is .Head { set_long(client, OPT_NOBODY, 1)? }
+    else { set_text(client, OPT_CUSTOMREQUEST, http.method_name(request.method))? }
+}
+
+priv fn set_long(client: Client, option: i32, value: i64) needs { CurlSys } fails { Unsupported } {
+    accept(CurlSys.set_long(client.handle, option, value))?
+}
+
+priv fn set_text(client: Client, option: i32, text: [u8]) needs { CurlSys } fails { Unsupported } {
+    accept(CurlSys.set_text(client.handle, option, text))?
+}
+
+priv fn accept(code: i32) fails { Unsupported } {
+    if code != 0 { fail Unsupported {} }
+}
