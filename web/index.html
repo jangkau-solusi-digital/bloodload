@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Bloodload is an HTTP load testing tool for your terminal and your CI. One command, one binary, written in Blood.">
+  <meta property="og:title" content="Bloodload">
+  <meta property="og:description" content="HTTP load testing for your terminal and your CI.">
+  <title>Bloodload | HTTP load testing for your terminal and your CI</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="benchmarks.js" defer></script>
+</head>
+<body>
+  <main class="page">
+    <header>
+      <a class="wordmark" href="./">blood<span>load</span></a>
+      <nav aria-label="Project">
+        <a href="#install">Install</a>
+        <a href="#benchmarks">Benchmarks</a>
+        <a href="https://github.com/jangkau-solusi-digital/bloodload/blob/main/docs/README.md">Docs</a>
+        <a href="https://github.com/jangkau-solusi-digital/bloodload">GitHub</a>
+      </nav>
+    </header>
+    <section class="hero" aria-labelledby="title">
+      <div class="ink" aria-hidden="true"></div>
+      <p class="language">WRITTEN IN <a href="https://blood-lang.org/">BLOOD</a></p>
+      <h1 id="title">blood<span>load</span></h1>
+      <p class="tagline">HTTP load testing for your terminal and your CI.</p>
+      <a class="download" href="#install">Install Bloodload</a>
+    </section>
+    <figure class="film">
+      <video controls muted playsinline preload="none" poster="assets/intro-poster.jpg" width="1920" height="1080">
+        <source src="assets/intro.mp4" type="video/mp4">
+      </video>
+      <figcaption>One minute, no sound. The same 50,000 requests through Vegeta, hey, and Bloodload.</figcaption>
+    </figure>
+    <section aria-labelledby="use-title">
+      <h2 id="use-title">One command, then an answer</h2>
+      <p>Send a fixed number of requests, run for a set time, hold an exact request rate, or ramp up until something gives.</p>
+      <figure class="terminal">
+        <figcaption>terminal</figcaption>
+        <pre tabindex="0"><code><span class="prompt">$</span> bloodload attack -n 10000 -c 16 http://127.0.0.1:8080/healthz
+bloodload
+10000 requests, 10000 successful, 0 errors
+175.535 ms elapsed | 56968 req/s | 0.0% errors
+29.3 KiB received | 0 B sent
+10000 scheduled | 0 dropped | 16 peak workers
+
+Latency (successful requests)
+  p50 0.234 ms   p95 0.479 ms   p99 0.688 ms
+      &lt;1 ms | ######################## 9960
+     1-5 ms | # 40
+    5-10 ms |  0
+   10-50 ms |  0
+  50-250 ms |  0
+   &gt;=250 ms |  0
+
+Responses
+  HTTP 200   10000
+  Timeouts   0
+  Transport  0</code></pre>
+      </figure>
+    </section>
+    <section aria-labelledby="budget-title">
+      <h2 id="budget-title">Fail the pull request, not the release</h2>
+      <p>Keep a latency or error budget next to your code. Bloodload exits 1 when a change breaks it. Here the test server fails one request in ten on purpose.</p>
+      <figure class="terminal">
+        <figcaption>pull request check</figcaption>
+        <pre tabindex="0"><code><span class="prompt">$</span> bloodload run examples/seeded-failure.toml
+100 requests, 90 successful, 10 errors
+...
+PASS p95: 5.285 ms (limit 1000 ms, 90 samples)
+<strong>FAIL</strong> error rate: 10.0% (limit 5.0%, 10/100)
+<span class="prompt">$</span> echo $?
+1</code></pre>
+      </figure>
+      <p><a href="https://github.com/jangkau-solusi-digital/bloodload/blob/main/examples/pull-request.yml">Copy the GitHub Actions workflow</a></p>
+    </section>
+    <section id="benchmarks" aria-labelledby="benchmarks-title">
+      <h2 id="benchmarks-title">The same work, four tools</h2>
+      <p id="benchmark-method"></p>
+      <div class="benchmark-controls" role="group" aria-label="Measurement">
+        <button type="button" data-measure="seconds" aria-pressed="true">Time to finish</button>
+        <button type="button" data-measure="cpu_seconds" aria-pressed="false">CPU time used</button>
+      </div>
+      <div id="benchmark-charts" class="charts"></div>
+      <p id="benchmark-note" class="note" aria-live="polite"></p>
+      <details>
+        <summary>Show the numbers</summary>
+        <div class="trial-table">
+          <table>
+            <thead><tr><th scope="col">Workload</th><th scope="col">Bloodload</th><th scope="col">hey</th><th scope="col">Vegeta</th><th scope="col">k6</th></tr></thead>
+            <tbody id="benchmark-rows"></tbody>
+          </table>
+        </div>
+      </details>
+      <p><a href="https://github.com/jangkau-solusi-digital/bloodload/blob/main/benchmarks/README.md">How these were measured, and how to repeat them</a></p>
+    </section>
+    <section id="install" aria-labelledby="install-title">
+      <h2 id="install-title">Install</h2>
+      <p>The script checks the download's SHA-256 checksum and puts two binaries in <code>~/.local/bin</code>. It supports Linux on x86-64. Linux on arm64 and macOS on Apple silicon are experimental.</p>
+      <pre tabindex="0"><code>curl -fsSLo install-bloodload.sh https://raw.githubusercontent.com/jangkau-solusi-digital/bloodload/main/install.sh
+bash install-bloodload.sh</code></pre>
+      <p>Start the bundled test server, then send it traffic from a second terminal.</p>
+      <pre tabindex="0"><code>bloodload-fixture --port 8080</code></pre>
+      <pre tabindex="0"><code>bloodload attack -n 10000 -c 16 http://127.0.0.1:8080/healthz</code></pre>
+    </section>
+    <footer>
+      <a href="https://github.com/jangkau-solusi-digital/bloodload/blob/main/docs/comparison.md">Coming from hey or Vegeta</a>
+      <a href="https://github.com/jangkau-solusi-digital/bloodload/blob/main/ROADMAP.md">Roadmap</a>
+      <a href="https://github.com/jangkau-solusi-digital/bloodload/blob/main/LICENSE">MIT license</a>
+    </footer>
+  </main>
+  <div id="tooltip" role="status" hidden></div>
+</body>
+</html>
