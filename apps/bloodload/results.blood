@@ -152,4 +152,3 @@ priv fn encode_results(path: str, format: str, mode: str) needs { std.sys.Fs, st
     }
     if mode == "ndjson" { write_stream_summary(recorded.report)? }
 }
-
