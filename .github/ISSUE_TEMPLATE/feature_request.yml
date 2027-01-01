@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest a change to Bloodload
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to test?
+      description: Describe the service, the traffic, and where Bloodload falls short today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would help?
+      description: Include the command or scenario you would like to write, if you have one in mind.
+    validations:
+      required: true
+  - type: input
+    id: other-tools
+    attributes:
+      label: Does another tool do this?
+      description: For example, the hey, Vegeta, or k6 option you use now.

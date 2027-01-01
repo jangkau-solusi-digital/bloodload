@@ -1,0 +1,11 @@
+name: Question
+description: Ask how to do something with Bloodload
+labels: [question]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: What do you want to do?
+      description: Include the command or scenario you tried. Remove credentials and private URLs.
+    validations:
+      required: true
