@@ -34,6 +34,24 @@ jobs:
           printf '%s\n' "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
       - name: Install the toolchain
         run: bash scripts/install-toolchain.sh
+      - name: Provide the glibc paths used by Blood 0.0.28
+        if: runner.os == 'Linux'
+        run: |
+          case "$(cc -print-multiarch)" in
+            x86_64-linux-gnu) loader=ld-linux-x86-64.so.2 ;;
+            aarch64-linux-gnu) loader=ld-linux-aarch64.so.1 ;;
+            *) exit 1 ;;
+          esac
+          for directory in /usr/lib64 /lib64; do
+            sudo mkdir -p "$directory"
+            for library in libm.so.6 libmvec.so.1 libc.so.6 libc_nonshared.a "$loader"; do
+              if [[ ! -e "$directory/$library" ]]; then
+                system_library=$(realpath "$(cc -print-file-name="$library")")
+                test -f "$system_library"
+                sudo ln -s "$system_library" "$directory/$library"
+              fi
+            done
+          done
       - name: Check, lint, and test
         run: |
           blood pkg fetch
