@@ -34,6 +34,15 @@ jobs:
           printf '%s\n' "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
       - name: Install the toolchain
         run: bash scripts/install-toolchain.sh
+      - name: Provide the libm path used by Blood 0.0.28
+        if: runner.os == 'Linux'
+        run: |
+          if [[ ! -e /lib64/libm.so.6 ]]; then
+            libm=$(realpath "$(cc -print-file-name=libm.so.6)")
+            test -f "$libm"
+            sudo mkdir -p /lib64
+            sudo ln -s "$libm" /lib64/libm.so.6
+          fi
       - name: Check, lint, and test
         run: |
           blood pkg fetch
