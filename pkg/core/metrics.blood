@@ -1,0 +1,29 @@
+namespace bloodload_core
+
+@derive(Copy)
+pub struct Metrics {
+    pub attempts: u64
+    pub errors: u64
+    pub p50_ns: Option<u64>
+    pub p95_ns: Option<u64>
+    pub p99_ns: Option<u64>
+}
+
+/// Each successful latency must correspond to one of the measured attempts.
+pub fn summarize(attempts: u64, move successful_latency_ns: Vec<u64>) -> Metrics {
+    let samples = successful_latency_ns.len()
+    successful_latency_ns.sort()
+    Metrics {
+        attempts, errors: attempts - samples,
+        p50_ns: percentile(successful_latency_ns, 50),
+        p95_ns: percentile(successful_latency_ns, 95),
+        p99_ns: percentile(successful_latency_ns, 99),
+    }
+}
+
+priv fn percentile(sorted_ns: Vec<u64>, percent: u64) -> Option<u64> {
+    let samples = sorted_ns.len()
+    if samples == 0 { return .None }
+    let rank = samples - samples * (100 - percent) / 100
+    .Some(sorted_ns[rank - 1])
+}

@@ -1,0 +1,15 @@
+namespace bloodload_core
+
+test "p95 uses nearest rank over successful requests" {
+    let latencies: Vec<u64> = [20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    let metrics = summarize(23, move latencies)
+    std.test.assert_eq("attempts", metrics.attempts, 23u64)
+    std.test.assert_eq("errors", metrics.errors, 3u64)
+    std.test.assert_eq("p95", metrics.p95_ns, Option.Some(19u64))
+}
+
+test "p95 is unavailable without successful requests" {
+    let metrics = summarize(3, [])
+    std.test.assert_eq("errors", metrics.errors, 3u64)
+    std.test.assert_eq("p95", metrics.p95_ns, Option.None)
+}
