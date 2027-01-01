@@ -93,7 +93,10 @@ verify_attack() {
 
   ./dist/bloodload attack -n 3 --ascii --color never "$address/healthz" > "$scratch/summary"
   grep -Fq 'Latency (successful requests)' "$scratch/summary"
-  grep -Eq '#.*3$' "$scratch/summary"
+  if ! awk '/[|][[:space:]]+#+[[:space:]]+[0-9]+$/ { count += $NF } END { exit (count != 3) }' "$scratch/summary"; then
+    cat "$scratch/summary" >&2
+    return 1
+  fi
 
   local status=0
   ./dist/bloodload attack -n 2 -z 1s "$address/healthz" > "$scratch/conflict" || status=$?
